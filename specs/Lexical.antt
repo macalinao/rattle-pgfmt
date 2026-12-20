@@ -1,8 +1,10 @@
 -- Byte classes used by the PostgreSQL scanner. Index lookups beyond the end
 -- use zero, which is outside these classes.
-from Prim.Native.Nat use ℕ, min, suc, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, max, min, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from native.Bool use eqb, leb
-from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_or, get_or-drop, length
+from Rattle.core.specs.Sequences.Search use starts_with
+from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
+from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_or, get_or-drop, length, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
@@ -148,3 +150,165 @@ number_end bytes cap =
       (cond (eqb radix 111 || eqb radix 79) (scan bytes 2 8)
       (cond (eqb radix 98 || eqb radix 66) (scan bytes 2 2) (decimal_end bytes cap))))
       (decimal_end bytes cap)
+
+abbrev pub pair_at : List ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+pair_at bytes cap i first second =
+    eqb (byte_at bytes i) first && eqb (byte_at bytes (min (i + 1) cap)) second
+
+abbrev pub comment_step : ℕ → ℕ → ℕ → ℕ → Bool → ℕ × Bool × Bool
+comment_step cap c next depth skip =
+    cond skip (depth, false, false)
+      (cond (eqb c 47 && eqb next 42) (min (depth + 1) cap, true, false)
+      (cond (eqb c 42 && eqb next 47) (depth - 1, true, eqb (depth - 1) 0)
+        (depth, false, false)))
+
+abbrev comment_suffix : ℕ → ℕ → Bool → ℕ → List ℕ → ℕ
+comment_suffix _ _ _ i [] = i
+comment_suffix cap depth skip i (c ∷ cs) =
+    let step = comment_step cap c (byte_at cs 0) depth skip in
+    cond step.2 (min (i + 2) cap)
+      (comment_suffix cap step.0 step.1 (i + 1) cs)
+
+unfoldable pub comment_end : ℕ → ℕ → Bool → ℕ → List ℕ → ℕ
+comment_end cap depth skip i bytes = comment_suffix cap depth skip i (drop i bytes)
+
+pub comment-end-empty :
+    (cap depth : ℕ) (skip : Bool) (i : ℕ) (bytes : List ℕ)
+    → length bytes ≤ i → comment_end cap depth skip i bytes ≡ i
+unfolding comment_end
+comment-end-empty cap depth skip i bytes over =
+    rw (drop_of_length-le bytes {i = i} over) refl
+
+pub comment-end-step :
+    (cap depth : ℕ) (skip : Bool) (i : ℕ) (bytes : List ℕ)
+    → i < length bytes
+    → let step = comment_step cap (byte_at bytes i) (byte_at bytes (i + 1)) depth skip in
+      comment_end cap depth skip i bytes ≡
+      cond step.2 (min (i + 2) cap)
+        (comment_end cap step.0 step.1 (i + 1) bytes)
+unfolding comment_end
+comment-end-step cap depth skip i bytes fits =
+    let one : i + 1 ≡ suc i = omega in
+    let first = drop-eq-get_or-cons bytes i 0 fits in
+    let next : byte_at (drop (suc i) bytes) 0 ≡ byte_at bytes (suc i) =
+      get_or-drop (suc i) bytes 0 0 ∙ ap (λ n. byte_at bytes n) omega in
+    rw (first, one, next) refl
+
+abbrev pub stop_op : ℕ → ℕ → Bool
+stop_op c next =
+    not (operator c) || (eqb c 45 && eqb next 45) || (eqb c 47 && eqb next 42)
+
+abbrev pub choose_op_end : Bool → ℕ → ℕ → ℕ
+choose_op_end sign long short = cond sign long short
+
+abbrev operator_suffix : ℕ → Bool → ℕ → ℕ → List ℕ → ℕ
+operator_suffix _ sign long short [] = choose_op_end sign long short
+operator_suffix i sign long short (c ∷ cs) =
+    let next = i + 1 in
+    cond (stop_op c (byte_at cs 0)) (choose_op_end sign long short)
+      (operator_suffix next (sign || op_keeps_sign c) next
+        (cond (eqb c 43 || eqb c 45) short next) cs)
+
+unfoldable pub op_end : ℕ → Bool → ℕ → ℕ → List ℕ → ℕ
+op_end i sign long short bytes = operator_suffix i sign long short (drop i bytes)
+
+pub op-end-empty :
+    (i : ℕ) (sign : Bool) (long short : ℕ) (bytes : List ℕ)
+    → length bytes ≤ i → op_end i sign long short bytes ≡ choose_op_end sign long short
+unfolding op_end
+op-end-empty i sign long short bytes over =
+    rw (drop_of_length-le bytes {i = i} over) refl
+
+pub op-end-step :
+    (i : ℕ) (sign : Bool) (long short : ℕ) (bytes : List ℕ)
+    → i < length bytes
+    → let c = byte_at bytes i in
+      op_end i sign long short bytes ≡
+      cond (stop_op c (byte_at bytes (i + 1))) (choose_op_end sign long short)
+        (op_end (i + 1) (sign || op_keeps_sign c) (i + 1)
+          (cond (eqb c 43 || eqb c 45) short (i + 1)) bytes)
+unfolding op_end
+op-end-step i sign long short bytes fits =
+    let one : i + 1 ≡ suc i = omega in
+    let first = drop-eq-get_or-cons bytes i 0 fits in
+    let next : byte_at (drop (suc i) bytes) 0 ≡ byte_at bytes (suc i) =
+      get_or-drop (suc i) bytes 0 0 ∙ ap (λ n. byte_at bytes n) omega in
+    rw (first, one, next) refl
+
+abbrev dollar_suffix : ℕ → ℕ → List ℕ → ℕ → List ℕ → ℕ
+dollar_suffix _ _ _ i [] = i
+dollar_suffix cap size delimiter i (c ∷ cs) =
+    cond (eqb c 36 && starts_with (λ x y. is_eq (nat_cmp x y)) (c ∷ cs) delimiter)
+        (min (i + size) cap)
+        (dollar_suffix cap size delimiter (i + 1) cs)
+
+unfoldable pub dollar_end : ℕ → ℕ → ℕ → List ℕ → ℕ
+dollar_end cap size i bytes =
+    dollar_suffix cap size (take (min size (length bytes)) bytes) i (drop i bytes)
+
+pub dollar-end-empty :
+    (cap size i : ℕ) (bytes : List ℕ) → length bytes ≤ i
+    → dollar_end cap size i bytes ≡ i
+unfolding dollar_end
+dollar-end-empty cap size i bytes over =
+    rw (drop_of_length-le bytes {i = i} over) refl
+
+pub dollar-end-step :
+    (cap size i : ℕ) (bytes : List ℕ) → i < length bytes
+    → dollar_end cap size i bytes ≡
+      cond (eqb (byte_at bytes i) 36
+        && starts_with (λ x y. is_eq (nat_cmp x y))
+             (drop i bytes) (take (min size (length bytes)) bytes))
+        (min (i + size) cap) (dollar_end cap size (i + 1) bytes)
+unfolding dollar_end
+dollar-end-step cap size i bytes fits =
+    let one : i + 1 ≡ suc i = omega in
+    let first = drop-eq-get_or-cons bytes i 0 fits in
+    rw (first, one) refl
+
+-- Token numbers match the lexer API. At an ambiguous opening byte, the
+-- earlier branch wins (e.g. comments before operators, prefixes before words).
+abbrev ordinary_token : List ℕ → ℕ → ℕ → ℕ × ℕ
+ordinary_token bytes cap first =
+    cond (digit first || (eqb first 46 && digit (byte_at bytes 1))) (8, number_end bytes cap)
+    (cond (letter first) (1, scan bytes 1 3)
+    (cond (operator first) (6, op_end 0 false 1 1 bytes)
+    (cond (pair_at bytes cap 0 58 58 || pair_at bytes cap 0 58 61 || pair_at bytes cap 0 46 46)
+       (7, 2) (7, 1))))
+
+abbrev quote_start : List ℕ → ℕ → ℕ → Bool → ℕ
+quote_start bytes i delimiter escape =
+    quote_end delimiter escape false (min i (length bytes)) bytes
+
+abbrev prefixed_token : List ℕ → ℕ → ℕ → ℕ × ℕ
+prefixed_token bytes cap c =
+    let escape = eqb c 101 || eqb c 69 in
+    let string_prefix = escape || eqb c 98 || eqb c 66 || eqb c 120 || eqb c 88
+        || eqb c 110 || eqb c 78 in
+    let unicode = (eqb c 117 || eqb c 85) && eqb (byte_at bytes 1) 38 in
+    let tag = dollar_tag bytes cap in
+    let plain = ordinary_token bytes cap c in
+    cond (string_prefix && eqb (byte_at bytes 1) 39) (2, quote_start bytes 2 39 escape)
+    (cond (unicode && eqb (byte_at bytes 2) 39) (2, quote_start bytes 3 39 false)
+    (cond (unicode && eqb (byte_at bytes 2) 34) (9, quote_start bytes 3 34 false)
+    (cond (eqb c 36)
+      (cond (not (eqb tag 0)) (10, dollar_end cap tag (min tag (length bytes)) bytes)
+        (cond (digit (byte_at bytes 1)) (9, scan bytes 1 10) plain))
+      plain)))
+
+abbrev pub classify_bytes : List ℕ → ℕ → ℕ × ℕ
+classify_bytes bytes cap =
+    let c = byte_at bytes 0 in
+    cond (whitespace c) (0, scan bytes 1 1)
+    (cond (eqb c 92) (5, scan bytes 0 0)
+    (cond (pair_at bytes cap 0 45 45) (4, scan bytes 0 0)
+    (cond (pair_at bytes cap 0 47 42) (3, comment_end cap 1 false (min 2 (length bytes)) bytes)
+    (cond (eqb c 39) (2, quote_start bytes 1 39 false)
+    (cond (eqb c 34) (9, quote_start bytes 1 34 false)
+      (prefixed_token bytes cap c))))))
+
+abbrev pub lex_step : List ℕ → ℕ → ℕ × List ℕ × List ℕ
+lex_step bytes cap =
+    let classified = classify_bytes bytes cap in
+    let size = min (max classified.1 1) (length bytes) in
+    (classified.0, take size bytes, drop size bytes)

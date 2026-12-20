@@ -1,8 +1,15 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, usize_bits, ◌^◌, ◌-◌, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Rattle.pgfmt.crate.needs use lex-at-returns-goal, layout-signature-loop-source-preserved-goal
-from Rattle.pgfmt.specs.Lexical use prefix-end-empty, prefix-end-step, prefix-end-stop, quote-end-empty, quote-end-step
+from Rattle.pgfmt.crate.needs use
+    lex-at-returns-goal, layout-signature-loop-source-preserved-goal,
+    lex-comment-returns-then-closed-goal, lex-comment-loop-index-preserved-goal, lex-comment-returns-goal,
+    lex-dollar_quoted-returns-then-starts_with-goal, lex-dollar_quoted-loop-index-preserved-goal,
+    lex-dollar_quoted-returns-goal, lex-operator_len-loop-index-preserved-goal, lex-operator_len-returns-goal,
+    lex-operator_len-returns-then-stop_operator-goal
+from Rattle.pgfmt.specs.Lexical use
+    comment-end-empty, comment-end-step, dollar-end-empty, dollar-end-step, op-end-empty, op-end-step,
+    prefix-end-empty, prefix-end-step, prefix-end-stop, quote-end-empty, quote-end-step
 from Rattle.pgfmt.specs.Tokens use encoded-empty, encoded-frame
 from native.List use get_elem?-eq-get_or, get_or-eq_default, lengths, take-append-drop
 from std.List use append-nil, append_assoc
@@ -22,3 +29,70 @@ layout-signature-loop-source-preserved known =
     rw known.write_token.ensures.value
       (encoded-frame known.loop-source.result known.significant-kind.result.0
         known.after-if-case-ne0.fold known.significant-kind.result.1.now known.loop-source.invariant)
+
+pub lex-comment-returns-then-closed {𝓁} : lex-comment-returns-then-closed-goal {𝓁}
+lex-comment-returns-then-closed k =
+    let step = comment-end-step (2 ^ usize_bits - 1) k.loop-index.depth k.loop-index.skip
+        k.loop-index.index k.args.bytes.now (omega (k.len-2.ensures.value, k.loop-index-test.is)) in
+    grind (step, k.loop-index.invariant.1, k.at-c.ensures.value, k.at-following.ensures.value,
+      k.comment_step-next_depth.ensures.value, k.if-closed.is, k.saturating_add.ensures.value)
+
+pub lex-comment-loop-index-preserved {𝓁} : lex-comment-loop-index-preserved-goal {𝓁}
+lex-comment-loop-index-preserved k =
+    let step = comment-end-step (2 ^ usize_bits - 1) k.loop-index.depth k.loop-index.skip
+        k.loop-index.index k.args.bytes.now (omega (k.len-2.ensures.value, k.loop-index-test.is)) in
+    (omega (k.len-2.ensures.value, k.loop-index-test.is, k.index.is),
+     grind (step, k.loop-index.invariant.1, k.at-c.ensures.value, k.at-following.ensures.value,
+      k.comment_step-next_depth.ensures.value, k.if-closed.is, k.index.is))
+
+pub lex-comment-returns {𝓁} : lex-comment-returns-goal {𝓁}
+lex-comment-returns k =
+    let done = comment-end-empty (2 ^ usize_bits - 1) k.loop-index.depth k.loop-index.skip
+        k.loop-index.index k.args.bytes.now (omega (k.len-2.ensures.value, k.loop-index-test.is)) in
+    grind only (done, k.loop-index.invariant.1)
+
+pub lex-dollar_quoted-returns-then-starts_with {𝓁} : lex-dollar_quoted-returns-then-starts_with-goal {𝓁}
+lex-dollar_quoted-returns-then-starts_with k =
+    let step = dollar-end-step (2 ^ usize_bits - 1) k.args.delimiter_len k.loop-index.index
+        k.args.bytes.now (omega (k.len-2.ensures.value, k.loop-index-test.is)) in
+    grind (step, k.loop-index.invariant.1, k.at.ensures.value, k.if-at-eq36.is,
+      k.split_at-delimiter.ensures.front, k.min-start.ensures.value, k.len.ensures.value,
+      k.split_at-rest.ensures.rest, k.starts_with.ensures.value, k.if-starts_with.is,
+      k.saturating_add.ensures.value)
+
+pub lex-dollar_quoted-loop-index-preserved {𝓁} : lex-dollar_quoted-loop-index-preserved-goal {𝓁}
+lex-dollar_quoted-loop-index-preserved k =
+    let step = dollar-end-step (2 ^ usize_bits - 1) k.args.delimiter_len k.loop-index.index
+        k.args.bytes.now (omega (k.len-2.ensures.value, k.loop-index-test.is)) in
+    (omega (k.len-2.ensures.value, k.loop-index-test.is, k.index.is),
+     elim k.if-at-eq36.branch [
+        inl way ↦ grind (step, k.loop-index.invariant.1, k.at.ensures.value, way.if-at-eq36.is,
+          k.split_at-delimiter.ensures.front, k.min-start.ensures.value, k.len.ensures.value,
+          way.split_at-rest.ensures.rest, way.starts_with.ensures.value, way.if-starts_with.is,
+          k.index.is)
+      | inr way ↦ grind (step, k.loop-index.invariant.1, k.at.ensures.value, way.if-at-eq36.is, k.index.is)
+     ])
+
+pub lex-dollar_quoted-returns {𝓁} : lex-dollar_quoted-returns-goal {𝓁}
+lex-dollar_quoted-returns k =
+    let done = dollar-end-empty (2 ^ usize_bits - 1) k.args.delimiter_len k.loop-index.index
+        k.args.bytes.now (omega (k.len-2.ensures.value, k.loop-index-test.is)) in
+    grind only (done, k.loop-index.invariant.1)
+
+pub lex-operator_len-loop-index-preserved {𝓁} : lex-operator_len-loop-index-preserved-goal {𝓁}
+lex-operator_len-loop-index-preserved k =
+    let step = op-end-step k.loop-index.index k.loop-index.can_end_in_sign k.loop-index.end
+        k.loop-index.without_sign k.args.bytes.now (omega (k.len.ensures.value, k.loop-index-test.is)) in
+    grind (step, k.loop-index.invariant)
+
+pub lex-operator_len-returns-then-stop_operator {𝓁} : lex-operator_len-returns-then-stop_operator-goal {𝓁}
+lex-operator_len-returns-then-stop_operator k =
+    let step = op-end-step k.loop-index.index k.loop-index.can_end_in_sign k.loop-index.end
+        k.loop-index.without_sign k.args.bytes.now (omega (k.len.ensures.value, k.loop-index-test.is)) in
+    grind (step, k.loop-index.invariant)
+
+pub lex-operator_len-returns {𝓁} : lex-operator_len-returns-goal {𝓁}
+lex-operator_len-returns k =
+    let done = op-end-empty k.loop-index.index k.loop-index.can_end_in_sign k.loop-index.end
+        k.loop-index.without_sign k.args.bytes.now (omega (k.len.ensures.value, k.loop-index-test.is)) in
+    grind (done, k.loop-index.invariant)

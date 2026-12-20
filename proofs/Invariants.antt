@@ -1,11 +1,12 @@
-from RattleGenerated.Prelude use ThisTarget, false, length, min, ◌-◌, ◌++◌, ◌≡◌, ◌≤◌, ⊤
+from RattleGenerated.Prelude use ThisTarget, false, usize_bits, ◌^◌, length, min, ◌-◌, ◌++◌, ◌≡◌, ◌≤◌, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.given use
     layout-candidate-given, layout-multiple_rows-given, layout-signature-given,
-    layout-significant-given, layout-write_token-given, lex-append-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
+    layout-significant-given, layout-write_token-given, lex-append-given, lex-comment-given, lex-dollar_quoted-given,
+    lex-operator_len-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
 
-from Rattle.pgfmt.specs.Lexical use prefix_end, quote_end
+from Rattle.pgfmt.specs.Lexical use comment_end, dollar_end, op_end, prefix_end, quote_end
 from Rattle.pgfmt.specs.Tokens use Encoded, normalized_payload, token_frame
 
 abbrev pub lex-prefix {𝓁} : lex-prefix-given {𝓁, _}
@@ -65,5 +66,32 @@ lex-quoted = record {
     (now.index ≤ length now.bytes.now)
     × (quote_end now.delimiter now.escape now.skip now.index now.bytes.now
       ≡ quote_end now.delimiter now.escape false (min now.start (length now.bytes.now)) now.bytes.now);
+  loop-index-measure = λ now. length now.bytes - now.index;
+}
+
+abbrev pub lex-comment {𝓁} : lex-comment-given {𝓁, _}
+lex-comment = record {
+  loop-index = λ now.
+    (now.index ≤ length now.bytes.now)
+    × (comment_end (2 ^ usize_bits - 1) now.depth now.skip now.index now.bytes.now
+      ≡ comment_end (2 ^ usize_bits - 1) 1 false (min 2 (length now.bytes.now)) now.bytes.now);
+  loop-index-measure = λ now. length now.bytes - now.index;
+}
+
+abbrev pub lex-dollar_quoted {𝓁} : lex-dollar_quoted-given {𝓁, _}
+lex-dollar_quoted = record {
+  loop-index = λ now.
+    (now.index ≤ length now.bytes.now)
+    × (dollar_end (2 ^ usize_bits - 1) now.delimiter_len now.index now.bytes.now
+      ≡ dollar_end (2 ^ usize_bits - 1) now.delimiter_len
+        (min now.delimiter_len (length now.bytes.now)) now.bytes.now);
+  loop-index-measure = λ now. length now.bytes - now.index;
+}
+
+abbrev pub lex-operator_len {𝓁} : lex-operator_len-given {𝓁, _}
+lex-operator_len = record {
+  loop-index = λ now.
+    op_end now.index now.can_end_in_sign now.end now.without_sign now.bytes.now
+      ≡ op_end 0 false 1 1 now.bytes.now;
   loop-index-measure = λ now. length now.bytes - now.index;
 }

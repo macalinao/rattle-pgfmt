@@ -65,7 +65,9 @@ fn op_keeps_sign(c: u8) -> bool
 }
 
 #[total]
-fn pair(bytes: &[u8], i: usize, first: u8, second: u8) -> bool {
+fn pair(bytes: &[u8], i: usize, first: u8, second: u8) -> bool
+    ensures { result ≡ specs.pair_at bytes.now (2 ^ usize_bits - 1) i first second }
+{
     at(bytes, i) == first && at(bytes, i.saturating_add(1)) == second
 }
 
@@ -131,24 +133,41 @@ fn quoted(bytes: &[u8], start: usize, delimiter: u8, escape: bool) -> usize
 }
 
 #[total]
-fn comment(bytes: &[u8]) -> usize {
+fn comment_step(c: u8, following: u8, depth: usize, skip: bool) -> (usize, bool, bool)
+    ensures { result ≡ specs.comment_step (2 ^ usize_bits - 1) c following depth skip }
+{
+    if skip {
+        return (depth, false, false);
+    }
+    if c == b'/' && following == b'*' {
+        return (depth.saturating_add(1), true, false);
+    }
+    if c == b'*' && following == b'/' {
+        let remaining = depth.saturating_sub(1);
+        return (remaining, true, remaining == 0);
+    }
+    (depth, false, false)
+}
+
+#[total]
+fn comment(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.comment_end (2 ^ usize_bits - 1) 1 false (min 2 (length bytes.now)) bytes.now }
+{
     let mut depth: usize = 1;
     let mut skip = false;
-    for i in 2..bytes.len() {
-        if skip {
-            skip = false;
-        } else if pair(bytes, i, b'/', b'*') {
-            depth = depth.saturating_add(1);
-            skip = true;
-        } else if pair(bytes, i, b'*', b'/') {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                return i.saturating_add(2);
-            }
-            skip = true;
+    let mut index = 2.min(bytes.len());
+    while index < bytes.len() {
+        let c = at(bytes, index);
+        let following = at(bytes, index + 1);
+        let (next_depth, next_skip, closed) = comment_step(c, following, depth, skip);
+        if closed {
+            return index.saturating_add(2);
         }
+        depth = next_depth;
+        skip = next_skip;
+        index += 1;
     }
-    bytes.len()
+    index
 }
 
 #[total]
@@ -169,17 +188,22 @@ fn dollar_delimiter(bytes: &[u8]) -> usize
 }
 
 #[total]
-fn dollar_quoted(bytes: &[u8], delimiter_len: usize) -> usize {
-    let (delimiter, _) = bytes.split_at(delimiter_len.min(bytes.len()));
-    for i in delimiter_len..bytes.len() {
-        if at(bytes, i) == b'$' {
-            let (_, rest) = bytes.split_at(i.min(bytes.len()));
+fn dollar_quoted(bytes: &[u8], delimiter_len: usize) -> usize
+    ensures { result ≡ specs.dollar_end (2 ^ usize_bits - 1) delimiter_len (min delimiter_len (length bytes.now)) bytes.now }
+{
+    let start = delimiter_len.min(bytes.len());
+    let (delimiter, _) = bytes.split_at(start);
+    let mut index = start;
+    while index < bytes.len() {
+        if at(bytes, index) == b'$' {
+            let (_, rest) = bytes.split_at(index);
             if rest.starts_with(delimiter) {
-                return i.saturating_add(delimiter_len);
+                return index.saturating_add(delimiter_len);
             }
         }
+        index += 1;
     }
-    bytes.len()
+    index
 }
 
 #[total]
@@ -211,26 +235,52 @@ fn numeric(bytes: &[u8]) -> usize
 }
 
 #[total]
-fn operator_len(bytes: &[u8]) -> usize {
-    let mut end = 1;
-    let mut can_end_in_sign = false;
-    let mut without_sign = 1;
-    for i in 0..bytes.len() {
-        let c = at(bytes, i);
-        if !operator(c) || pair(bytes, i, b'-', b'-') || pair(bytes, i, b'/', b'*') {
-            break;
-        }
-        end = i.saturating_add(1);
-        can_end_in_sign = can_end_in_sign || op_keeps_sign(c);
-        if c != b'+' && c != b'-' {
-            without_sign = end;
-        }
-    }
-    if can_end_in_sign { end } else { without_sign }
+fn stop_operator(c: u8, following: u8) -> bool
+    ensures { result ≡ specs.stop_op c following }
+{
+    !operator(c) || (c == b'-' && following == b'-') || (c == b'/' && following == b'*')
 }
 
 #[total]
-fn classify(bytes: &[u8]) -> (u8, usize) {
+fn end_before_sign(c: u8, short: usize, long: usize) -> usize
+    ensures { result ≡ cond (eqb c 43 || eqb c 45) short long }
+{
+    if c == b'+' || c == b'-' { short } else { long }
+}
+
+#[total]
+fn choose_operator_end(sign: bool, long: usize, short: usize) -> usize
+    ensures { result ≡ cond sign long short }
+{
+    if sign { long } else { short }
+}
+
+#[total]
+fn operator_len(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.op_end 0 false 1 1 bytes.now }
+{
+    let mut end = 1;
+    let mut can_end_in_sign = false;
+    let mut without_sign = 1;
+    let mut index = 0;
+    while index < bytes.len() {
+        let c = at(bytes, index);
+        let following = at(bytes, index + 1);
+        if stop_operator(c, following) {
+            return choose_operator_end(can_end_in_sign, end, without_sign);
+        }
+        end = index + 1;
+        can_end_in_sign = can_end_in_sign | op_keeps_sign(c);
+        without_sign = end_before_sign(c, without_sign, end);
+        index = end;
+    }
+    choose_operator_end(can_end_in_sign, end, without_sign)
+}
+
+#[total]
+fn classify(bytes: &[u8]) -> (u8, usize)
+    ensures { result ≡ specs.classify_bytes bytes.now (2 ^ usize_bits - 1) }
+{
     let c = at(bytes, 0);
     if space(c) {
         return (SPACE, prefix(bytes, 1, SCAN_SPACE));
@@ -287,6 +337,9 @@ fn classify(bytes: &[u8]) -> (u8, usize) {
 /// Each step partitions the original byte slice, even if it ends mid-token.
 #[total]
 pub fn next(bytes: &[u8]) -> (u8, &[u8], &[u8])
+    ensures model {
+        (result.0, result.1.now, result.2.now) ≡ specs.lex_step bytes.now (2 ^ usize_bits - 1)
+    }
     ensures bytes { result.1.now ++ result.2.now ≡ bytes.now }
     ensures progress { 0 < length bytes.now → length result.2.now < length bytes.now }
 {
