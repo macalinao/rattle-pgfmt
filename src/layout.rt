@@ -85,17 +85,24 @@ fn emit(out: &mut Vec<u8>, bytes: &[u8], case: u8)
 }
 
 #[total]
+fn pad(out: &mut Vec<u8>, count: usize)
+    ensures { out.new ≡ out.old ++ specs.padding count }
+{
+    let mut remaining = count;
+    while remaining != 0 {
+        out.push(b' ');
+        remaining -= 1;
+    }
+}
+
+#[total]
 fn newline(out: &mut Vec<u8>, indent: usize, spaces: usize) -> usize
     ensures width { result ≡ specs.spaces_for (2 ^ usize_bits - 1) indent spaces }
     ensures bytes { out.new ≡ out.old ++ (10 ∷ specs.padding result) }
 {
     out.push(b'\n');
     let count = indent.min(128).saturating_mul(spaces);
-    let mut remaining = count;
-    while remaining != 0 {
-        out.push(b' ');
-        remaining -= 1;
-    }
+    pad(out, count);
     count
 }
 
@@ -489,6 +496,7 @@ fn query_clause_allowed(state: &LayoutState<'_>, token: &[u8]) -> bool
 {
     !matches!(state.statement_style, 14 | 18 | 22)
         & !((state.statement_style == 15) & word(state.previous, b"on") & word(token, b"select"))
+        & !(word(token, b"group") & in_words(state.previous, &[b"create", b"alter", b"drop"]))
         & !(!state.after_clause & word(state.previous, b"distinct") & word(token, b"from"))
 }
 
@@ -868,7 +876,8 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
         else if flags.block_end | branch_head | arms { 1 } else { 0 };
     let declaration_line = state.declaring & !(flags.is_word & word(token, b"begin") & state.groups.is_empty());
     let block_indent = state.block_depth.saturating_sub(closing_indent)
-        .saturating_add(if declaration_line { 1 } else { 0 });
+        .saturating_add(if declaration_line { 1 } else { 0 })
+        .saturating_add(if state.routine_body { 1 } else { 0 });
     let body_boundary = state.routine_body & (token != b";")
         & (flags.block_end | branch_head | arms
             | in_words(state.previous, &[b"begin", b"declare", b"then", b"else", b"loop", b"exception"]));
@@ -883,7 +892,12 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
     let tight = tight_spacing(state, flags, token) | (state.unary_sign & (kind == lex::NUMBER));
     let wrap = (options.width > 0) & !tight
         & (column.saturating_add(token.len()).saturating_add(1) > options.width);
-    if !state.previous.is_empty() {
+    if state.previous.is_empty() {
+        if state.routine_body {
+            column = options.spaces;
+            pad(out, column);
+        }
+    } else {
         if preserve_gap(state, kind, token) {
             // Keep adjacency for psql syntax, string continuations and adjacent operators.
             append(out, state.gap);

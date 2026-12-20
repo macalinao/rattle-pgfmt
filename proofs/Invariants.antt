@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget, false, true, usize_bits, ◌^◌, l
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.given use
-    layout-has_dollar-given, layout-candidate_mode-given, layout-copy_extent-given, layout-copy_stdin-given, layout-emit-given, layout-line_break-given, layout-newline-given,
+    layout-has_dollar-given, layout-candidate_mode-given, layout-copy_extent-given, layout-copy_stdin-given, layout-emit-given, layout-line_break-given, layout-pad-given,
     layout-in_words-given, layout-multiple_rows-given, layout-signature-given,
     layout-significant-given, layout-write_token-given, lex-append-given, lex-comment-given, lex-dollar_quoted-given,
     lex-operator_len-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
@@ -135,10 +135,10 @@ layout-emit = record {
     ≡ now.args.out.old ++ style_bytes now.case now.args.bytes.now;
 }
 
-abbrev pub layout-newline {𝓁} : layout-newline-given {𝓁, _}
-layout-newline = record {
+abbrev pub layout-pad {𝓁} : layout-pad-given {𝓁, _}
+layout-pad = record {
   loop-remaining = λ now.
-    (now.out.old ++ padding now.remaining) ≡ now.args.out.old ++ (10 ∷ padding now.count);
+    (now.out.old ++ padding now.remaining) ≡ now.args.out.old ++ padding now.args.count;
   loop-remaining-measure = λ now. now.remaining;
 }
 

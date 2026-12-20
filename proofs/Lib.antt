@@ -8,7 +8,7 @@ from Rattle.pgfmt.crate.needs use
     lex-at-returns-goal, layout-checked_format-returns-clause-token_stream-goal,
     layout-signature-tokens-preserved-goal, layout-word-returns-goal,
     layout-significant-returns-then-not-trivia-clause-model-goal, layout-significant-look-preserved-goal,
-    layout-significant-returns-clause-model-goal, layout-newline-loop-remaining-preserved-goal,
+    layout-significant-returns-clause-model-goal, layout-pad-loop-remaining-preserved-goal,
     layout-multiple_rows-row_scan-preserved-goal, layout-multiple_rows-returns-then-finished-goal,
     layout-multiple_rows-returns-goal,
     lex-comment-returns-then-closed-goal, lex-comment-loop-index-preserved-goal, lex-comment-returns-goal,
@@ -141,10 +141,10 @@ layout-signature-tokens-preserved k =
          skipped.if-not-trivia.is, skipped.result-is)
      ])
 
-pub layout-newline-loop-remaining-preserved {𝓁} : layout-newline-loop-remaining-preserved-goal {𝓁}
-layout-newline-loop-remaining-preserved k =
+pub layout-pad-loop-remaining-preserved {𝓁} : layout-pad-loop-remaining-preserved-goal {𝓁}
+layout-pad-loop-remaining-preserved k =
     let step = padding-step k.loop-remaining.remaining (omega only (k.loop-remaining-test.is)) in
-    grind only (step, k.loop-remaining.invariant, k.push-2.ensures.value, k.remaining.is, append_assoc)
+    grind only (step, k.loop-remaining.invariant, k.push.ensures.value, k.remaining.is, append_assoc)
 
 pub layout-significant-returns-then-not-trivia-clause-model {𝓁} :
     layout-significant-returns-then-not-trivia-clause-model-goal {𝓁}

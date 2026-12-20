@@ -166,6 +166,7 @@ abbrev pub query_clause_allowed : State → List ℕ → Bool
 query_clause_allowed s token =
     not (eqb s.statement_style 14 || eqb s.statement_style 18 || eqb s.statement_style 22) &&
     not (eqb s.statement_style 15 && same_word s.previous (bytes "on") && same_word token (bytes "select")) &&
+    not (same_word token (bytes "group") && any_word s.previous [ bytes "create", bytes "alter", bytes "drop" ]) &&
     not (not s.after_clause && same_word s.previous (bytes "distinct") && same_word token (bytes "from"))
 
 abbrev pub set_boundary : State → List ℕ → Bool
@@ -393,7 +394,9 @@ spacing cap spaces width s f kind token =
     let closing_indent = cond (f.handler_end && ltb s.handler_level s.block_depth) 2
       (cond (f.block_end || branch_head || arm) 1 0) in
     let declaration_line = s.declaring && not (f.is_word && same_word token (bytes "begin") && empty s.groups) in
-    let block_indent = add_sat cap (s.block_depth - closing_indent) (cond declaration_line 1 0) in
+    let block_indent = add_sat cap
+      (add_sat cap (s.block_depth - closing_indent) (cond declaration_line 1 0))
+      (cond s.routine_body 1 0) in
     let body_boundary = s.routine_body && not (bytes_equal token (bytes ";")) &&
       (f.block_end || branch_head || arm ||
         any_word previous [ bytes "begin", bytes "declare", bytes "then", bytes "else", bytes "loop", bytes "exception" ]) in
@@ -406,7 +409,7 @@ spacing cap spaces width s f kind token =
     let tight = tight_spacing s f token || (s.unary_sign && eqb kind 8) in
     let wrap = ltb 0 width && not tight && ltb width (add_sat cap (add_sat cap s.column (length token)) 1) in
     let count = spaces_for cap (add_sat cap (add_sat cap (add_sat cap indent case_indent) block_indent) predicate_indent) spaces in
-    cond (empty previous) ([], s.column)
+    cond (empty previous) (cond s.routine_body (padding spaces, spaces) ([], s.column))
     (cond (preserve_gap s kind token) (s.gap, s.column)
     (cond (not same_line_comment && (break_line || wrap)) (line_padding (f.terminator && not s.routine_body) count, count)
     (cond tight ([], s.column) ([ 32 ], add_sat cap s.column 1))))

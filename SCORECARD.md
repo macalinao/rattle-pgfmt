@@ -1224,6 +1224,107 @@ queries testing quoted names and literals (`ex94.sql`).
 +FOR NO KEY UPDATE;
 ```
 
+## Routine-body indentation and GROUP commands
+
+Recognized SQL and PL/pgSQL bodies have an additional base indent beneath
+their dollar tags. Literal bytes, comment bytes, and opaque dollar quotes
+stay exact. CREATE, ALTER, and DROP GROUP keep the object type with the verb.
+
+The 52 s checked build passed both the theorem and verdict. The independent
+scanner and guard passed all 361 public and 323 migration inputs they could
+scan. All 692 native round trips, token comparisons and second passes
+passed. The two scanner-rejected guard fallbacks remain listed above.
+
+The preceding sample rose from 34 to 36 after the targeted re-review.
+The new sample scored **32 of 40** (23 Rattle preferences, 9 ties, 6
+pg_format preferences, and 2 unavailable). All saved pairs were
+regenerated. Their updated scores revisit changed earlier losses, with
+other decisions carried forward.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 822100 | 36 | 13 | 24 | 2 | 1 | 37 |
+| 20261221 | 822101 | 35 | 19 | 17 | 3 | 1 | 36 |
+| 20261222 | 822102 | 32 | 16 | 19 | 4 | 1 | 35 |
+| 20261223 | 822103 | 37 | 21 | 16 | 2 | 1 | 37 |
+| 20261224 | 822104 | 36 | 20 | 16 | 4 | 0 | 36 |
+| 20261225 | 822105 | 36 | 16 | 21 | 3 | 0 | 37 |
+| 20261226 | 822106 | 37 | 16 | 21 | 2 | 1 | 37 |
+| 20261227 | 822107 | 38 | 24 | 15 | 0 | 1 | 39 |
+| 20261228 | 822108 | 37 | 24 | 13 | 1 | 2 | 37 |
+| 20261229 | 822109 | 39 | 20 | 19 | 1 | 0 | 39 |
+| 20261230 | 822110 | 37 | 23 | 14 | 3 | 0 | 37 |
+| 20261231 | 822111 | 39 | 26 | 13 | 1 | 0 | 39 |
+| 20270101 | 830981 | 34 | 27 | 9 | 4 | 0 | 36 |
+| 20270102 | 830982 | — | 23 | 9 | 6 | 2 | 32 |
+
+Paired benchmark median per fixture was 1.540 ms against 1.372 ms, with
+3.357 MiB/s throughput against 3.830 MiB/s. The 1 MiB input took 0.411 s
+against 0.387 s. The comparator here is the saved Rattle speed baseline.
+
+Run the readability trial command above with these seeds to regenerate the
+full side-by-side SQL and diffs. The fresh decisions follow.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `matview.sql` | Rattle | Compact calls and clear nested projections |
+| 2 | `comments.sql` | Rattle | Keeps single-line comments next to the SELECT they describe |
+| 3 | `generated_stored.sql` | Rattle | Compact checks and short INSERT values keep generated-column examples readable |
+| 4 | `create_view.sql` | unavailable | The pair packet contains no side-by-side output |
+| 5 | `ex64.sql` | Rattle | An extra indentation level distinguishes the body and its declarations |
+| 6 | `select.sql` | pg_format | Compact EXPLAIN leaves the index tests prominent |
+| 7 | `ex20.sql` | tie | Equivalent statement layout |
+| 8 | `ex51.sql` | tie | Both keep the comment beside its condition and preserve the COPY payload layout |
+| 9 | `ex112.sql` | Rattle | Keeps the psql setup and its branch commands separate |
+| 10 | `plancache.sql` | Rattle | Short prepared calls stay compact and close to their annotations |
+| 11 | `psql_crosstab.sql` | Rattle | The VALUES source breaks by complete rows |
+| 12 | `collate.windows.win1252.sql` | unavailable | The pair packet contains no side-by-side output |
+| 13 | `ex88.sql` | Rattle | Operator spellings stay recognizable and each VALUES row is visible |
+| 14 | `without_overlaps.sql` | Rattle | Nested type calls stay compact in the inserted values |
+| 15 | `ex101.sql` | Rattle | Keeps FROM and WHERE aligned underneath the nested SELECT |
+| 16 | `password.sql` | Rattle | Keeps the expected-error comment beside its command |
+| 17 | `ex0.sql` | tie | Equivalent statement layout |
+| 18 | `create_index.sql` | Rattle | Keeps separate psql commands and concise EXPLAIN options |
+| 19 | `security_label.sql` | Rattle | Aligns routine attributes and keeps the expected-error annotations with their commands |
+| 20 | `int2.sql` | Rattle | Compact calls while the outer WHERE gets a clear boundary |
+| 21 | `euc_kr.sql` | Rattle | Preserves distinct psql conditional commands |
+| 22 | `indexing.sql` | pg_format | Separates a constraint's access method and its option list |
+| 23 | `xid.sql` | Rattle | Compact nested calls and inline snapshot annotations |
+| 24 | `int8.sql` | Rattle | Compact numeric calls and row aliases |
+| 25 | `ex45.sql` | Rattle | Aligns each embedded scalar query and its clauses |
+| 26 | `sysviews.sql` | tie | Equivalent aggregate layout, with different spacing around FILTER |
+| 27 | `oid8.sql` | Rattle | Compact calls and an inline annotation on the cast it describes |
+| 28 | `ex38.sql` | tie | One indents the routine and the other gives the trigger row clause a separate line |
+| 29 | `ex35.sql` | tie | Both keep each partition bound and operand list together |
+| 30 | `ex1.sql` | pg_format | Keeps the interiors of multiline comments consistently aligned |
+| 31 | `ex81.sql` | tie | Equivalent table column and inline comment structure |
+| 32 | `ex6.sql` | tie | Equivalent columns and constraints |
+| 33 | `tsdicts.sql` | pg_format | Separates dictionary options and the actions of ALTER TEXT SEARCH |
+| 34 | `ex40.sql` | Rattle | Indents the body and aligns the routine attributes |
+| 35 | `test_setup.sql` | Rattle | Keeps psql commands separate and INHERITS with its table |
+| 36 | `ex127.sql` | Rattle | Keeps text and empty-dollar-quote examples intact |
+| 37 | `inherit.sql` | Rattle | Compact EXPLAIN and setup commands keep the regression queries visible |
+| 38 | `ex30.sql` | pg_format | Keeps the subquery distinct inside the IF and aligns the block comment |
+| 39 | `ex52.sql` | pg_format | Sets each RETURNS TABLE column on its own line and separates FOR EACH ROW |
+| 40 | `ex58.sql` | tie | Both visibly separate the CTEs and preserve their comment blocks |
+
+The six fresh losses concern EXPLAIN options, GIST exclusion constraints,
+preserved multiline comment indentation, text-search dictionary and
+configuration DDL, a subquery inside a procedural condition, and RETURNS
+TABLE column lists. pg_format timed out on `create_view.sql` and exited
+with an error on `collate.windows.win1252.sql`.
+
+```diff
+     AS $routine$
+-BEGIN
+-    RETURN 1;
+-END;
++    BEGIN
++        RETURN 1;
++    END;
+ $routine$
+```
+
 ## Representative diffs
 
 Grouped DDL puts storage options on separate lines and keeps partition
