@@ -308,6 +308,30 @@ A/B order seeds `812980`, `812981`, and `812982` respectively. Re-rating the
 | 40 | `ex1.sql` | pg_format | More clearly nests the CASE expressions |
 
 
+### Losses in the grouped DDL sample
+
+The table assigns each loss to its dominant cause. The unavailable reference
+run is tracked separately.
+
+| Cause | Fixture | Observed layout difference |
+| --- | --- | --- |
+| Embedded statements (7) | `copyselect.sql` | The destination follows the closing query parenthesis on the same line. |
+| | `ex26.sql` | PREPARE leaves embedded INSERT and UPDATE headers and their actions on the declaration line. |
+| | `ex120.sql` | The innermost GROUPING SETS and aggregate groups stay on dense lines. |
+| | `ex7.sql` | Nested array subqueries and adjacent array expressions lack clear boundaries. |
+| | `ex88.sql` | Nested VALUES rows and subquery lists run together. |
+| | `prepare.sql` | Prepared statements and multiline EXECUTE arguments lack distinct boundaries. |
+| | `ex1.sql` | Deep CASE expressions inside nested queries have weaker visual scope. |
+| Routine bodies (4) | `ex80.sql` | The unqualified DO body retains dense CREATE TABLE statements. |
+| | `ex72.sql` | The routine SET attribute breaks before FROM CURRENT. |
+| | `ex11.sql` | The unqualified DO body retains compact nested statements. |
+| | `ex64.sql` | PL/pgSQL DECLARE entries do not indent under their header. |
+| DDL and command clauses (4) | `ex118.sql` | CREATE TRIGGER keeps timing, event, target, and action together. |
+| | `ex79.sql` | MERGE does not consistently break before WHEN and its actions. |
+| | `rowtypes.sql` | Composite type members and EXPLAIN options remain inline. |
+| | `namespace.sql` | CREATE SCHEMA leaves nested DDL on the authorization line. |
+| Reference unavailable (1) | `collate.icu.utf8.sql` | pg_format exceeded the trial's 20-second timeout. |
+
 ## Representative diffs
 
 Grouped DDL puts storage options on separate lines and keeps partition
