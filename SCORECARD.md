@@ -170,7 +170,82 @@ and the relevant sample and A/B order seeds.
 | 40 | `ex94.sql` | Rattle | Keeps quoted identifiers and query structure readable |
 
 
+## Procedural branch review
+
+Fresh sample seed `20261222`, A/B order seed `812967`. Rattle was at least
+as readable on **24 of 40** (8 preferred, 16 ties, 15 pg_format preferred,
+1 unavailable). The eight changed pairs from seed `20261220` were re-rated
+with order seed `812960`, bringing that sample to 22 of 40. The three changed
+pairs from seed `20261221` were re-rated with order seed `812961`, leaving it
+at 21 of 40. The same reviewer and excerpt rubric were used throughout.
+The command in the first trial regenerates the paired diffs with these seeds.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `ex110.sql` | tie | Similar CTE and query clause layout |
+| 2 | `insert_conflict.sql` | pg_format | Separates partition bounds from table definitions |
+| 3 | `create_schema.sql` | pg_format | Separates schema authorization and nested definitions |
+| 4 | `ex122.sql` | Rattle | Keeps the encoded literal prefix adjacent |
+| 5 | `largeobject.sql` | Rattle | Keeps psql commands on separate lines |
+| 6 | `ex103.sql` | pg_format | Clearer boundaries around nested array subqueries |
+| 7 | `ex124.sql` | pg_format | Gives the DO block visible indentation |
+| 8 | `ex21.sql` | pg_format | Keeps psql command boundaries |
+| 9 | `geometry.sql` | tie | Similar spatial query clause layout |
+| 10 | `ex69.sql` | tie | Comparable COPY and query layout |
+| 11 | `subscription.sql` | Rattle | Retains separate psql preamble lines |
+| 12 | `create_table_like.sql` | pg_format | Separates introductory comments and definitions |
+| 13 | `ex78.sql` | tie | Similar outer JOIN and procedural CASE alignment |
+| 14 | `hash_part.sql` | tie | Comparable hash expression and SELECT layout |
+| 15 | `rowsecurity.sql` | tie | Comparable predicate and policy layout |
+| 16 | `ex5.sql` | pg_format | Splits the long INSERT before VALUES |
+| 17 | `hash_index.sql` | Rattle | Keeps psql preamble on its own line |
+| 18 | `ex75.sql` | Rattle | Shows CTE closing delimiters clearly |
+| 19 | `ex104.sql` | tie | Same visible command and comment layout |
+| 20 | `matview.sql` | tie | Comparable SELECT and materialized view statements |
+| 21 | `ex96.sql` | tie | Comparable nested query structure |
+| 22 | `create_table.sql` | pg_format | Keeps partition clauses and bounds grouped |
+| 23 | `collate.utf8.sql` | tie | Comparable collation queries |
+| 24 | `txid.sql` | tie | Comparable transaction and SELECT layout |
+| 25 | `create_view.sql` | unavailable | One formatter did not produce output |
+| 26 | `maintain_every.sql` | tie | Comparable table definitions and queries |
+| 27 | `ex53.sql` | pg_format | Separates conflict actions and their assignments |
+| 28 | `index_including_gist.sql` | tie | Comparable index and query layout |
+| 29 | `encoding.sql` | Rattle | Avoids runaway indentation in the script |
+| 30 | `groupingsets.sql` | pg_format | Breaks up long VALUES lists |
+| 31 | `ex74.sql` | Rattle | Gives the CTE closing delimiter a clear boundary |
+| 32 | `ex70.sql` | pg_format | Formats the long TRUNCATE target list |
+| 33 | `ex102.sql` | tie | Clearer subqueries in A, clearer WITHIN GROUP in B |
+| 34 | `publication.sql` | tie | Comparable publication and permission statements |
+| 35 | `oidjoins.sql` | pg_format | Clearly nests the loops and conditionals |
+| 36 | `dbsize.sql` | pg_format | Separates VALUES rows |
+| 37 | `create_cast.sql` | pg_format | Groups CAST options and routine clauses |
+| 38 | `ex62.sql` | tie | Same visible layout |
+| 39 | `btree_index.sql` | Rattle | Retains distinct psql command lines |
+| 40 | `ex30.sql` | pg_format | More structured procedural bodies |
+
+
 ## Representative diffs
+
+The procedural revision aligns branch headers, statements and handler actions
+in a compact routine. Case and inner token spelling are preserved.
+
+```sql
+BEGIN
+    IF n < 0 THEN
+        RETURN - 1;
+    ELSIF n = 0 THEN
+        RETURN 0;
+    ELSE
+        FOR i IN 1 .. n LOOP
+            CONTINUE WHEN i = 2;
+        END LOOP;
+        RETURN 1;
+    END IF;
+EXCEPTION
+    WHEN division_by_zero THEN
+        RETURN NULL;
+END;
+```
 
 The JOIN iteration matches pg_format on this predicate layout. The
 continuation under the parenthesized predicate is indented one additional

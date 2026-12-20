@@ -244,12 +244,13 @@ struct LayoutState<'a> {
     statement_style: u8,
     routine_body: bool,
     block_depth: usize,
+    handler_level: usize,
 }
 
 impl<'a> Model for LayoutState<'a> {
     ghost Value = { specs.State };
     ghost LayoutState = {
-        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix join_target join_indent case_depth previous prior_kind gap previous_string statement_style routine_body block_depth. record {
+        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix join_target join_indent case_depth previous prior_kind gap previous_string statement_style routine_body block_depth handler_level. record {
         groups = groups;
         depth = depth;
         column = column;
@@ -272,6 +273,7 @@ impl<'a> Model for LayoutState<'a> {
         statement_style = statement_style;
         routine_body = routine_body;
         block_depth = block_depth;
+        handler_level = handler_level;
     } };
     ghost any = { specs.initial };
 }
@@ -297,12 +299,13 @@ struct Flags {
     terminator: bool,
     from_subquery: bool,
     block_end: bool,
+    handler_end: bool,
 }
 
 impl Model for Flags {
     ghost Value = { specs.Flags };
     ghost Flags = {
-        λ open_group close_group inline closing_block is_word values values_rows delete_where clause_head clause_suffix join after_set logical case_end case_else terminator from_subquery block_end. record {
+        λ open_group close_group inline closing_block is_word values values_rows delete_where clause_head clause_suffix join after_set logical case_end case_else terminator from_subquery block_end handler_end. record {
         open_group = open_group;
         close_group = close_group;
         inline = inline;
@@ -321,6 +324,7 @@ impl Model for Flags {
         terminator = terminator;
         from_subquery = from_subquery;
         block_end = block_end;
+        handler_end = handler_end;
     } };
     ghost any = { specs.empty_flags };
 }
@@ -352,6 +356,7 @@ fn initial_state<'a>() -> LayoutState<'a>
         statement_style: 0,
         routine_body: false,
         block_depth: 0,
+        handler_level: 0,
     }
 }
 
@@ -428,17 +433,20 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     let logical = is_word & (!inline | (state.join_indent > 0)) & in_words(token, &[b"and", b"or"]) & !word(state.previous, b"create");
     let case_end = (state.case_depth > 0) & is_word & word(token, b"end");
     let case_else = (state.case_depth > 0) & is_word & word(token, b"else");
-    let block_end = if state.routine_body && is_word && word(token, b"end") && state.case_depth == 0 {
+    let (block_end, handler_end) = if state.routine_body && is_word && word(token, b"end") && state.case_depth == 0 {
         let (_, next, _) = significant(rest, true);
-        !in_words(next, &[b"if", b"loop", b"case"])
+        let closes_handler = state.handler_level > 0
+            && state.block_depth <= state.handler_level.saturating_add(1)
+            && !in_words(next, &[b"if", b"loop", b"case"]);
+        (!word(next, b"case"), closes_handler)
     } else {
-        false
+        (false, false)
     };
     Flags {
         open_group: open, close_group: close, inline, closing_block, is_word, values, values_rows,
         delete_where, clause_head, clause_suffix, join, after_set, logical, case_end, case_else,
         terminator: (state.previous == b";") & state.groups.is_empty(),
-        from_subquery: open & word(state.previous, b"from"), block_end,
+        from_subquery: open & word(state.previous, b"from"), block_end, handler_end,
     }
 }
 
@@ -522,6 +530,15 @@ fn newline_block(out: &mut Vec<u8>, indent: usize, spaces: usize, extra: bool) -
 }
 
 #[total]
+fn branch_arm(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
+    ensures { result ≡ specs.branch_arm (2 ^ usize_bits - 1) state.now flags.now token.now }
+{
+    state.routine_body & flags.is_word & (state.case_depth == 0) & (state.handler_level > 0)
+        & (state.block_depth == state.handler_level.saturating_add(1))
+        & (state.previous == b";") & word(token, b"when")
+}
+
+#[total]
 fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kind: u8, token: &[u8], options: &Options) -> usize
     ensures {
         out.new ≡ out.old ++ (specs.spacing (2 ^ usize_bits - 1) options.now.spaces options.now.width
@@ -546,10 +563,15 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
     let same_line_comment = comment(kind) & !line_break(state.gap) & (state.prior_kind != lex::LINE_COMMENT);
     let distinct_keys = flags.open_group & word(state.previous, b"on");
     let predicate_indent = if flags.logical { state.join_indent } else { 0 };
-    let block_indent = state.block_depth.saturating_sub(if flags.block_end { 1 } else { 0 });
-    let body_boundary = state.routine_body
-        & (flags.block_end | in_words(state.previous, &[b"begin", b"declare"]))
-        & (token != b";");
+    let arms = branch_arm(state, flags, token);
+    let branch_head = state.routine_body & (state.case_depth == 0) & flags.is_word
+        & in_words(token, &[b"elsif", b"else", b"exception"]);
+    let closing_indent = if flags.handler_end & (state.block_depth > state.handler_level) { 2 }
+        else if flags.block_end | branch_head | arms { 1 } else { 0 };
+    let block_indent = state.block_depth.saturating_sub(closing_indent);
+    let body_boundary = state.routine_body & (token != b";")
+        & (flags.block_end | branch_head | arms
+            | in_words(state.previous, &[b"begin", b"declare", b"then", b"else", b"loop", b"exception"]));
     let break_line = body_boundary | header | flags.closing_block | flags.clause_head | flags.values | flags.delete_where
         | flags.after_set | (flags.join & !state.join_prefix) | flags.logical | flags.case_end
         | flags.case_else | case_when | comma_break | open_block | flags.terminator
@@ -620,12 +642,22 @@ fn follow_clauses(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8])
     if flags.is_word && word(token, b"table") && in_words(state.previous, &[b"create", b"temporary", b"unlogged"]) {
         state.table = true;
     }
-    if state.routine_body && flags.is_word && word(token, b"begin") {
-        state.block_depth = state.block_depth.saturating_add(1);
-    } else if flags.block_end {
-        state.block_depth = state.block_depth.saturating_sub(1);
+    if state.routine_body && flags.is_word {
+        let opens = word(token, b"begin")
+            | ((state.case_depth == 0) & in_words(token, &[b"then", b"loop"]) & !word(state.previous, b"end"));
+        let closes = flags.block_end | ((state.case_depth == 0) & word(token, b"elsif"))
+            | branch_arm(state, flags, token);
+        let closing = if flags.handler_end & (state.block_depth > state.handler_level) { 2 }
+            else if closes { 1 } else { 0 };
+        if word(token, b"exception") {
+            state.handler_level = state.block_depth;
+        } else if flags.handler_end {
+            state.handler_level = 0;
+        }
+        state.block_depth = if opens { state.block_depth.saturating_add(1) }
+            else { state.block_depth.saturating_sub(closing) };
     }
-    if flags.is_word && word(token, b"case") {
+    if flags.is_word && word(token, b"case") && !word(state.previous, b"end") {
         state.case_depth = state.case_depth.saturating_add(1);
     } else if flags.case_end {
         state.case_depth = state.case_depth.saturating_sub(1);
@@ -641,7 +673,9 @@ fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'
         state.list = false;
         state.table = false;
         state.insert_target = false;
-        state.case_depth = 0;
+        if !state.routine_body {
+            state.case_depth = 0;
+        }
     }
     if kind == lex::STRING {
         state.previous_string = true;
