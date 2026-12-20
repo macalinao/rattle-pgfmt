@@ -96,14 +96,14 @@ tokens verbatim.
 - [Token signatures](src/layout.rt#L164) exactly encode
   the concrete lexer model's significant tokens. [Token framing](specs/Tokens.antt#L40)
   proves that equal signatures have identical kinds, spellings, and boundaries.
-- [Formatter contract](src/layout.rt#L1025) proves both cases. Outer tokens
+- [Formatter contract](src/layout.rt#L1041) proves both cases. Outer tokens
   retain their ordered projection, including exact dollar tags and opaque
   literals. Recognized routine bodies retain the same inner token stream.
   The outer projection ignores whitespace, includes exact comment bytes by
   default, and folds unquoted ASCII words when case conversion is enabled.
   The inner projection always preserves comments and case.
 
-The [renderer contract](src/layout.rt#L989) proves that
+The [renderer contract](src/layout.rt#L1001) proves that
 the executable proposal implements the AnTT layout model. The
 [publication guard](src/layout.rt#L965) proves the exact
 acceptance decision, including the token comparison and second proposed
@@ -150,6 +150,18 @@ A second formatter pass checks byte idempotence.
 [Rattle]: https://github.com/anthropics/rattle
 [upstream threat model]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md
 [independently reproduced compiler]: https://github.com/anthropics/rattle/issues/13
+
+## Benchmark
+
+The public fixture benchmark measured 3.21 ms median per file for Rattle and
+143.57 ms for pg_format. The synthetic 1 MiB case took 0.403 s and 21.300 s,
+respectively. The [scorecard](SCORECARD.md#performance) gives the tested
+revision, throughput, and failure counts.
+
+```sh
+python3 tools/benchmark.py --formatter bazel-bin/pgfmt \
+  --upstream /path/to/pgFormatter --csv timings.csv
+```
 
 ## Editor highlighting
 

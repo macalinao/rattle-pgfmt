@@ -181,9 +181,14 @@ rewrite_bodies (suc depth) cap spaces width source =
       rewrite_bodies depth cap spaces width (render_mode cap false 0 spaces width true body)
     in rewrite_routine_tokens propose cap (length source) routine_initial source
 
+abbrev pub has_dollar : List ℕ → Bool
+has_dollar [] = false
+has_dollar (byte ∷ rest) = eqb byte 36 || has_dollar rest
+
 abbrev pub nested_render : ℕ → ℕ → Bool → ℕ → ℕ → ℕ → List ℕ → List ℕ
 nested_render depth cap remove case spaces width source =
-    rewrite_bodies depth cap spaces width (render cap remove case spaces width source)
+    let outer = render cap remove case spaces width source in
+    cond (has_dollar outer) (rewrite_bodies depth cap spaces width outer) outer
 
 pub encode-body-frames : (child : List ℕ → List Token) (size : ℕ) (token : List ℕ)
     → let tail = drop size token in

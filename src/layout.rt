@@ -986,6 +986,18 @@ fn select(
 const BODY_NESTING: usize = 32;
 
 #[total]
+fn has_dollar(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.has_dollar bytes.now }
+{
+    for &byte in bytes {
+        if byte == b'$' {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
 fn candidate_with_bodies(input: &[u8], options: &Options) -> Vec<u8>
     ensures {
         result ≡ specs.nested_render 32 (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
@@ -993,7 +1005,11 @@ fn candidate_with_bodies(input: &[u8], options: &Options) -> Vec<u8>
     }
 {
     let outer = candidate(input, options);
-    routine::rewrite_bodies(BODY_NESTING, outer.as_slice(), options.spaces, options.width)
+    if has_dollar(outer.as_slice()) {
+        routine::rewrite_bodies(BODY_NESTING, outer.as_slice(), options.spaces, options.width)
+    } else {
+        outer
+    }
 }
 
 /// Only publish a layout that preserves the framed tokens and is a fixed point.

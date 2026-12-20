@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget, false, true, usize_bits, ◌^◌, l
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.given use
-    layout-candidate_mode-given, layout-copy_extent-given, layout-copy_stdin-given, layout-emit-given, layout-line_break-given, layout-newline-given,
+    layout-has_dollar-given, layout-candidate_mode-given, layout-copy_extent-given, layout-copy_stdin-given, layout-emit-given, layout-line_break-given, layout-newline-given,
     layout-in_words-given, layout-multiple_rows-given, layout-signature-given,
     layout-significant-given, layout-write_token-given, lex-append-given, lex-comment-given, lex-dollar_quoted-given,
     lex-operator_len-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
@@ -22,7 +22,7 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
 from RattleOwnership.References use RefValue
 from std.Bool use Bool
 from std.List use List
-from Rattle.pgfmt.specs.Routine use encoded_routine_stream, nested_project, rewrite_bodies, rewrite_routine_tokens
+from Rattle.pgfmt.specs.Routine use encoded_routine_stream, has_dollar, nested_project, rewrite_bodies, rewrite_routine_tokens
 from Rattle.pgfmt.specs.Tokens use encode
 
 abbrev pub lex-prefix {𝓁} : lex-prefix-given {𝓁, _}
@@ -203,4 +203,9 @@ routine-rewrite_bodies = record {
     × (now.output ++ rewrite_routine_tokens propose cap now.fuel now.state now.source.now
       ≡ rewrite_bodies now.args.depth cap now.args.spaces now.args.width now.args.source.now);
   body_tokens-measure = λ now. now.fuel;
+}
+
+abbrev pub layout-has_dollar {𝓁} : layout-has_dollar-given {𝓁, _}
+layout-has_dollar = record {
+  loop-byte = λ now. has_dollar now.byte-iterator ≡ has_dollar now.args.bytes.now;
 }
