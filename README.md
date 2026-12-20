@@ -112,16 +112,16 @@ tokens verbatim.
 - [Token signatures](src/layout.rt#L165) exactly encode
   the concrete lexer model's significant tokens. [Token framing](specs/Tokens.antt#L40)
   proves that equal signatures have identical kinds, spellings, and boundaries.
-- [Formatter contract](src/layout.rt#L1093) proves both cases. Outer tokens
+- [Formatter contract](src/layout.rt#L1131) proves both cases. Outer tokens
   retain their ordered projection, including exact dollar tags and opaque
   literals. Recognized routine bodies retain the same inner token stream.
   The outer projection ignores whitespace, includes exact comment bytes by
   default, and folds unquoted ASCII words when case conversion is enabled.
   The inner projection always preserves comments and case.
 
-The [renderer contract](src/layout.rt#L1053) proves that
+The [renderer contract](src/layout.rt#L1091) proves that
 the executable proposal implements the AnTT layout model. The
-[publication guard](src/layout.rt#L1017) proves the exact
+[publication guard](src/layout.rt#L1055) proves the exact
 acceptance decision, including the token comparison and second proposed
 layout. The [idempotence theorem](specs/Formatter.antt#L59) applies
 to that model. The public formatter contract proves that its bytes equal the

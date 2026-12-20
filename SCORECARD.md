@@ -78,6 +78,11 @@ binaries on the same host, including process startup and captured stdout.
 | `b2da041` | 1.346 ms | 15.184 ms | 3.883 MiB/s | 0.406 s | 2.468 MiB/s |
 | Embedded statements | 1.474 ms | 16.089 ms | 3.562 MiB/s | 0.391 s | 2.520 MiB/s |
 
+The same alternating benchmark on the routine-declaration revision measured
+1.449 ms median, 16.786 ms p95, 3.468 MiB/s and 0.451 s median on the 1 MiB
+case. The paired baseline run measured 1.417 ms, 15.426 ms, 3.695 MiB/s and
+0.395 s respectively.
+
 A cold checked Bazel build with Bazel and external repositories already
 provisioned took 391.4 seconds and ran 59 actions. The following warm
 invocation took 15.6 seconds and ran one action. These timings exclude
@@ -437,6 +442,97 @@ indents rows inside a derived VALUES relation.
 +    VALUES (1),
 +        (2),
 +        (3)) AS q(k);
+```
+
+## Routine declarations
+
+Recognized SQL and PL/pgSQL bodies now indent declaration lists, including
+lists inside a nested block. Procedural branch boundaries start a new SQL
+statement for layout purposes. Routine attributes keep `SET … FROM CURRENT`
+together. Dollar-quoted routines retain the same inner token stream, and
+unqualified DO bodies remain opaque.
+
+The checked Bazel build and corpus rerun retained zero guard fallbacks on
+361 public fixtures and 323 migration inputs that PostgreSQL's scanner
+accepted. All 692 native round trips, token checks and second passes
+succeeded. The two scanner-rejected fallbacks and the main comparison
+counts stayed the same.
+
+The reviewer shuffled A/B ordering and re-rated changed pairs on every old
+seed. The fresh sample scored **26 of 40**, with 12 Rattle preferences and 14
+ties. All prior sample scores held or improved.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 821200 | 27 | 13 | 17 | 9 | 1 | 30 |
+| 20261221 | 821201 | 26 | 14 | 12 | 13 | 1 | 26 |
+| 20261222 | 821202 | 26 | 11 | 16 | 12 | 1 | 27 |
+| 20261223 | 821203 | 28 | 15 | 15 | 9 | 1 | 30 |
+| 20261224 | 821204 | 26 | 20 | 9 | 11 | 0 | 29 |
+| 20261225 | 821205 | — | 12 | 14 | 14 | 0 | 26 |
+
+Use the trial command above with these seeds to regenerate the complete
+side-by-side output and diffs.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `temp.sql` | pg_format | Nested DO statements and cleanup are easier to follow |
+| 2 | `create_role.sql` | pg_format | Keeps permissions and connection-limit commands together |
+| 3 | `numeric.sql` | pg_format | Keeps DELETE FROM and signed arguments together |
+| 4 | `incremental_sort.sql` | tie | Both have coherent EXPLAIN and SELECT boundaries |
+| 5 | `prepare.sql` | Rattle | Type and argument lists stay compact |
+| 6 | `identity.sql` | pg_format | Separates nested ALTER TABLE and ALTER SEQUENCE actions |
+| 7 | `ex66.sql` | pg_format | USING conversion is easy to locate |
+| 8 | `create_index.sql` | Rattle | Keeps the psql setup directives separate from SQL |
+| 9 | `security_label.sql` | Rattle | Keeps inline failure annotations near the commands |
+| 10 | `ex4.sql` | tie | Equivalent predicate layout |
+| 11 | `nls.sql` | Rattle | Keeps psql commands and SQL separated |
+| 12 | `ex61.sql` | tie | Values and strings are readable with different line breaks |
+| 13 | `advisory_lock.sql` | tie | Equivalent advisory-lock query layout |
+| 14 | `tsearch.sql` | Rattle | Keeps the psql prelude distinct |
+| 15 | `window.sql` | tie | Window clauses and their queries are clear in both |
+| 16 | `timestamp.sql` | pg_format | Keeps signed timestamp arguments together |
+| 17 | `create_schema.sql` | pg_format | Nested schema DDL is visibly scoped |
+| 18 | `misc_sanity.sql` | tie | Equivalent statement structure |
+| 19 | `ex41.sql` | tie | The inline comments and statements read similarly |
+| 20 | `ex99.sql` | tie | Both separate the view query, with different choices for CTE boundaries |
+| 21 | `int8.sql` | pg_format | Signed values keep their usual spelling and INSERT clauses are distinct |
+| 22 | `ex50.sql` | tie | Both indent declarations and make the loop logic visible |
+| 23 | `join_hash.sql` | Rattle | Compact EXPLAIN separates observations from test queries |
+| 24 | `partition_info.sql` | tie | Partition queries and conflict actions are comparably clear |
+| 25 | `test_setup.sql` | Rattle | psql directives remain distinct and shell parameters are easy to find |
+| 26 | `ex98.sql` | Rattle | Nested WITH and procedural query boundaries are clearer |
+| 27 | `rules.sql` | pg_format | Rule actions have visible boundaries |
+| 28 | `updatable_views.sql` | pg_format | View modifications and column changes have clearer clause boundaries |
+| 29 | `int4.sql` | pg_format | Signed input and INSERT boundaries are clearer |
+| 30 | `without_overlaps.sql` | tie | The nested range expressions and conflict actions read similarly |
+| 31 | `arrays.sql` | Rattle | Preserves the psql prelude and compact arrays |
+| 32 | `ex42.sql` | pg_format | The materialization attribute is separate from the query |
+| 33 | `inherit.sql` | tie | Both make the query boundaries clear |
+| 34 | `with.sql` | Rattle | CTE alias lists stay compact |
+| 35 | `ex36.sql` | pg_format | The enclosing procedural block is indented |
+| 36 | `pg_lsn.sql` | Rattle | Keeps short EXPLAIN calls and trailing comments near their SQL |
+| 37 | `ex95.sql` | pg_format | Breaks long nested JSON aggregates into visible expressions |
+| 38 | `ex110.sql` | tie | Both separate the nested query and routine header clearly |
+| 39 | `ex20.sql` | tie | Comparable join and predicate layout |
+| 40 | `ex121.sql` | Rattle | The escaped statement boundaries remain recognizable in the psql script |
+
+A synthetic excerpt shows the declaration indentation and routine attribute.
+
+```diff
+     RETURNS int
+-    SET search_path
+-FROM
+-    CURRENT
++    SET search_path FROM CURRENT
+     LANGUAGE plpgsql
+     AS $body$
+ DECLARE
+-value int;
+-extra int := 1;
++    value int;
++    extra int := 1;
+ BEGIN
 ```
 
 ## Representative diffs

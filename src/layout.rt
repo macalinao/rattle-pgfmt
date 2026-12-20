@@ -243,6 +243,7 @@ struct LayoutState<'a> {
     previous_string: bool,
     statement_style: u8,
     routine_body: bool,
+    declaring: bool,
     block_depth: usize,
     handler_level: usize,
     partition_bounds: bool,
@@ -251,7 +252,7 @@ struct LayoutState<'a> {
 impl<'a> Model for LayoutState<'a> {
     ghost Value = { specs.State };
     ghost LayoutState = {
-        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix join_target join_indent case_depth previous prior_kind gap previous_string statement_style routine_body block_depth handler_level partition_bounds. record {
+        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix join_target join_indent case_depth previous prior_kind gap previous_string statement_style routine_body declaring block_depth handler_level partition_bounds. record {
         groups = groups;
         depth = depth;
         column = column;
@@ -273,6 +274,7 @@ impl<'a> Model for LayoutState<'a> {
         previous_string = previous_string;
         statement_style = statement_style;
         routine_body = routine_body;
+        declaring = declaring;
         block_depth = block_depth;
         handler_level = handler_level;
         partition_bounds = partition_bounds;
@@ -357,6 +359,7 @@ fn initial_state<'a>() -> LayoutState<'a>
         previous_string: false,
         statement_style: 0,
         routine_body: false,
+        declaring: false,
         block_depth: 0,
         handler_level: 0,
         partition_bounds: false,
@@ -443,6 +446,25 @@ fn procedural_ends(state: &LayoutState<'_>, is_word: bool, token: &[u8], rest: &
 }
 
 #[total]
+fn routine_statement_start(state: &LayoutState<'_>) -> bool
+    ensures { result ≡ specs.routine_statement_start state.now }
+{
+    state.routine_body & (state.case_depth == 0)
+        & in_words(state.previous, &[b"begin", b"then", b"else", b"loop"])
+}
+
+#[total]
+fn routine_option_from(state: &LayoutState<'_>, token: &[u8], rest: &[u8]) -> bool
+    ensures { result ≡ specs.routine_option_from (2 ^ usize_bits - 1) state.now token.now rest.now }
+{
+    if state.statement_style == 4 && state.groups.is_empty() && word(token, b"from") {
+        let (_, next, _) = significant(rest, true);
+        return word(next, b"current");
+    }
+    false
+}
+
+#[total]
 fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], remove_comments: bool) -> Flags
     ensures { (state.new, result) ≡ specs.prepare (2 ^ usize_bits - 1) remove_comments state.old kind token.now rest.now }
 {
@@ -452,7 +474,7 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     let inline = inline_group(state);
     let closing_block = close_group(state, close);
     let statement_start = state.previous.is_empty() | (state.previous == b";")
-        | ((state.previous == b"(") & !inline);
+        | ((state.previous == b"(") & !inline) | routine_statement_start(state);
     let prepared_query = (state.statement_style == 8) & word(state.previous, b"as");
     let cte_query = (state.statement_style == 5) & (state.previous == b")");
     if (statement_start | cte_query | prepared_query) && !inline && is_word {
@@ -466,8 +488,9 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     let delete_where = state.delete & is_word & !inline & word(token, b"where");
     let update_clause = state.update & is_word & !inline & (word(token, b"update") | word(token, b"set"));
     let partition_from = state.partition_bounds & word(token, b"from") & word(state.previous, b"values");
+    let routine_from = routine_option_from(state, token, rest);
     let clause_head = update_clause | values_rows | (is_word & !inline
-        & !delete_from & !delete_where & !partition_from & in_words(token, &[
+        & !delete_from & !delete_where & !partition_from & !routine_from & in_words(token, &[
             b"select", b"from", b"where", b"having", b"group", b"order", b"returning",
         ]));
     if is_word & state.insert & word(token, b"into") {
@@ -638,7 +661,9 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
         & in_words(token, &[b"elsif", b"else", b"exception"]);
     let closing_indent = if flags.handler_end & (state.block_depth > state.handler_level) { 2 }
         else if flags.block_end | branch_head | arms { 1 } else { 0 };
-    let block_indent = state.block_depth.saturating_sub(closing_indent);
+    let declaration_line = state.declaring & !(flags.is_word & word(token, b"begin") & state.groups.is_empty());
+    let block_indent = state.block_depth.saturating_sub(closing_indent)
+        .saturating_add(if declaration_line { 1 } else { 0 });
     let body_boundary = state.routine_body & (token != b";")
         & (flags.block_end | branch_head | arms
             | in_words(state.previous, &[b"begin", b"declare", b"then", b"else", b"loop", b"exception"]));
@@ -761,9 +786,21 @@ fn follow_clauses(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8])
 }
 
 #[total]
+fn declaration_state(state: &LayoutState<'_>, is_word: bool, token: &[u8]) -> bool
+    ensures { result ≡ specs.declaration_state state.now is_word token.now }
+{
+    if state.routine_body && is_word && state.groups.is_empty() {
+        !word(token, b"begin") & (state.declaring | word(token, b"declare"))
+    } else {
+        state.declaring
+    }
+}
+
+#[total]
 fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'a [u8])
     ensures { state.new ≡ specs.end_token state.old flags.now kind token.now }
 {
+    let declaring = declaration_state(state, flags.is_word, token);
     if token == b";" && state.groups.is_empty() {
         state.clause = false;
         state.list = false;
@@ -795,6 +832,7 @@ fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'
         state.table = false;
     }
     state.statement_style = update_statement_style(state, flags, kind, token);
+    state.declaring = declaring;
     state.previous = token;
     state.prior_kind = kind;
     state.gap = b"";
