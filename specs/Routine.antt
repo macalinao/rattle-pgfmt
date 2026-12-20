@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, min, suc, zero, ◌+◌, ◌-◌, ◌<◌
 from Rattle.pgfmt.specs.Lexical use dollar_tag, lex_step
-from Rattle.pgfmt.specs.Layout use render
+from Rattle.pgfmt.specs.Layout use render, render_mode
 from Rattle.pgfmt.specs.Lookahead use first_token
 from Rattle.pgfmt.specs.Words use any_word, bytes_equal, same_word
 from native.Bool use eqb, ltb
@@ -178,7 +178,7 @@ abbrev pub rewrite_bodies : ℕ → ℕ → ℕ → ℕ → List ℕ → List �
 rewrite_bodies zero _ _ _ source = source
 rewrite_bodies (suc depth) cap spaces width source =
     let propose : List ℕ → List ℕ = λ body.
-      rewrite_bodies depth cap spaces width (render cap false 0 spaces width body)
+      rewrite_bodies depth cap spaces width (render_mode cap false 0 spaces width true body)
     in rewrite_routine_tokens propose cap (length source) routine_initial source
 
 abbrev pub nested_render : ℕ → ℕ → Bool → ℕ → ℕ → ℕ → List ℕ → List ℕ

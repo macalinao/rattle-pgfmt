@@ -240,12 +240,14 @@ struct LayoutState<'a> {
     gap: &'a [u8],
     previous_string: bool,
     statement_style: u8,
+    routine_body: bool,
+    block_depth: usize,
 }
 
 impl<'a> Model for LayoutState<'a> {
     ghost Value = { specs.State };
     ghost LayoutState = {
-        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix case_depth previous prior_kind gap previous_string statement_style. record {
+        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix case_depth previous prior_kind gap previous_string statement_style routine_body block_depth. record {
         groups = groups;
         depth = depth;
         column = column;
@@ -264,6 +266,8 @@ impl<'a> Model for LayoutState<'a> {
         gap = gap.now;
         previous_string = previous_string;
         statement_style = statement_style;
+        routine_body = routine_body;
+        block_depth = block_depth;
     } };
     ghost any = { specs.initial };
 }
@@ -288,12 +292,13 @@ struct Flags {
     case_else: bool,
     terminator: bool,
     from_subquery: bool,
+    block_end: bool,
 }
 
 impl Model for Flags {
     ghost Value = { specs.Flags };
     ghost Flags = {
-        λ open_group close_group inline closing_block is_word values values_rows delete_where clause_head clause_suffix join after_set logical case_end case_else terminator from_subquery. record {
+        λ open_group close_group inline closing_block is_word values values_rows delete_where clause_head clause_suffix join after_set logical case_end case_else terminator from_subquery block_end. record {
         open_group = open_group;
         close_group = close_group;
         inline = inline;
@@ -311,6 +316,7 @@ impl Model for Flags {
         case_else = case_else;
         terminator = terminator;
         from_subquery = from_subquery;
+        block_end = block_end;
     } };
     ghost any = { specs.empty_flags };
 }
@@ -338,6 +344,8 @@ fn initial_state<'a>() -> LayoutState<'a>
         gap: b"",
         previous_string: false,
         statement_style: 0,
+        routine_body: false,
+        block_depth: 0,
     }
 }
 
@@ -412,11 +420,17 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     let logical = is_word & !inline & in_words(token, &[b"and", b"or"]) & !word(state.previous, b"create");
     let case_end = (state.case_depth > 0) & is_word & word(token, b"end");
     let case_else = (state.case_depth > 0) & is_word & word(token, b"else");
+    let block_end = if state.routine_body && is_word && word(token, b"end") && state.case_depth == 0 {
+        let (_, next, _) = significant(rest, true);
+        !in_words(next, &[b"if", b"loop", b"case"])
+    } else {
+        false
+    };
     Flags {
         open_group: open, close_group: close, inline, closing_block, is_word, values, values_rows,
         delete_where, clause_head, clause_suffix, join, after_set, logical, case_end, case_else,
         terminator: (state.previous == b";") & state.groups.is_empty(),
-        from_subquery: open & word(state.previous, b"from"),
+        from_subquery: open & word(state.previous, b"from"), block_end,
     }
 }
 
@@ -523,7 +537,11 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
     let case_indent = state.case_depth.saturating_sub(if flags.case_end | flags.case_else | case_when { 1 } else { 0 });
     let same_line_comment = comment(kind) & !line_break(state.gap) & (state.prior_kind != lex::LINE_COMMENT);
     let distinct_keys = flags.open_group & word(state.previous, b"on");
-    let break_line = header | flags.closing_block | flags.clause_head | flags.values | flags.delete_where
+    let block_indent = state.block_depth.saturating_sub(if flags.block_end { 1 } else { 0 });
+    let body_boundary = state.routine_body
+        & (flags.block_end | in_words(state.previous, &[b"begin", b"declare"]))
+        & (token != b";");
+    let break_line = body_boundary | header | flags.closing_block | flags.clause_head | flags.values | flags.delete_where
         | flags.after_set | (flags.join & !state.join_prefix) | flags.logical | flags.case_end
         | flags.case_else | case_when | comma_break | open_block | flags.terminator
         | (state.after_clause & !flags.clause_suffix & !flags.from_subquery & !distinct_keys)
@@ -543,7 +561,8 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
             // Keep adjacency for psql syntax, string continuations and adjacent operators.
             append(out, state.gap);
         } else if !same_line_comment && (break_line || wrap) {
-            column = newline_block(out, indent.saturating_add(case_indent), options.spaces, flags.terminator);
+            column = newline_block(out, indent.saturating_add(case_indent).saturating_add(block_indent),
+                options.spaces, flags.terminator & !state.routine_body);
         } else if !tight {
             out.push(b' ');
             column = column.saturating_add(1);
@@ -586,6 +605,11 @@ fn follow_clauses(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8])
     }
     if flags.is_word && word(token, b"table") && in_words(state.previous, &[b"create", b"temporary", b"unlogged"]) {
         state.table = true;
+    }
+    if state.routine_body && flags.is_word && word(token, b"begin") {
+        state.block_depth = state.block_depth.saturating_add(1);
+    } else if flags.block_end {
+        state.block_depth = state.block_depth.saturating_sub(1);
     }
     if flags.is_word && word(token, b"case") {
         state.case_depth = state.case_depth.saturating_add(1);
@@ -725,7 +749,7 @@ fn finish_output(state: &LayoutState<'_>, mut out: Vec<u8>) -> Vec<u8>
 {
     if !out.is_empty() {
         out.push(b'\n');
-        if state.previous == b";" {
+        if (state.previous == b";") & !state.routine_body {
             out.push(b'\n');
         }
     }
@@ -801,13 +825,14 @@ fn render_unit<'a>(state: &mut LayoutState<'a>, out: &mut Vec<u8>, options: &Opt
 }
 
 #[total]
-pub(crate) fn candidate(mut source: &[u8], options: &Options) -> Vec<u8>
+pub(crate) fn candidate_mode(mut source: &[u8], options: &Options, body: bool) -> Vec<u8>
     ensures {
-        result ≡ specs.render (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
-        options.now.spaces options.now.width source.now }
+        result ≡ specs.render_mode (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+        options.now.spaces options.now.width body source.now }
 {
     let mut out = Vec::new();
     let mut state = initial_state();
+    state.routine_body = body;
     let mut fuel = source.len();
     'render: while fuel != 0 && !source.is_empty() {
         let (applied, rest) = render_unit(&mut state, &mut out, options, source);
@@ -818,6 +843,16 @@ pub(crate) fn candidate(mut source: &[u8], options: &Options) -> Vec<u8>
         fuel -= 1;
     }
     finish_output(&state, out)
+}
+
+#[total]
+fn candidate(source: &[u8], options: &Options) -> Vec<u8>
+    ensures {
+        result ≡ specs.render (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+          options.now.spaces options.now.width source.now
+    }
+{
+    candidate_mode(source, options, false)
 }
 
 #[total]

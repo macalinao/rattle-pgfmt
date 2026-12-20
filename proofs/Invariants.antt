@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget, false, true, usize_bits, ◌^◌, l
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.given use
-    layout-candidate-given, layout-copy_extent-given, layout-copy_stdin-given, layout-emit-given, layout-line_break-given, layout-newline-given,
+    layout-candidate_mode-given, layout-copy_extent-given, layout-copy_stdin-given, layout-emit-given, layout-line_break-given, layout-newline-given,
     layout-in_words-given, layout-multiple_rows-given, layout-signature-given,
     layout-significant-given, layout-write_token-given, lex-append-given, lex-comment-given, lex-dollar_quoted-given,
     lex-operator_len-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
@@ -10,7 +10,7 @@ from Rattle.pgfmt.crate.given use
 from std.List use map
 from Rattle.pgfmt.specs.Words use any_word
 from Rattle.pgfmt.specs.Copy use copy_extent, copy_stdin
-from Rattle.pgfmt.specs.Layout use render, render_from
+from Rattle.pgfmt.specs.Layout use render_mode, render_from
 from Rattle.pgfmt.specs.Lookahead use first_token, rows, rows_tail
 from Rattle.pgfmt.specs.Lexical use comment_end, dollar_end, op_end, prefix_end, quote_end
 from Rattle.pgfmt.specs.Projection use encoded_stream
@@ -74,14 +74,14 @@ layout-multiple_rows = record {
   row_scan-measure = λ now. now.fuel;
 }
 
-abbrev pub layout-candidate {𝓁} : layout-candidate-given {𝓁, _}
-layout-candidate = record {
+abbrev pub layout-candidate_mode {𝓁} : layout-candidate_mode-given {𝓁, _}
+layout-candidate_mode = record {
   render = λ now.
     (length now.source.now ≤ now.fuel)
     × (render_from (2 ^ usize_bits - 1) now.options.now.remove_comments now.options.now.case
          now.options.now.spaces now.options.now.width now.fuel now.state now.out now.source.now
-       ≡ render (2 ^ usize_bits - 1) now.options.now.remove_comments now.options.now.case
-         now.options.now.spaces now.options.now.width now.args.source.now);
+       ≡ render_mode (2 ^ usize_bits - 1) now.options.now.remove_comments now.options.now.case
+         now.options.now.spaces now.options.now.width now.body now.args.source.now);
   render-measure = λ now. now.fuel;
 }
 
@@ -197,7 +197,7 @@ routine-rewrite_bodies = record {
   body_tokens = λ now.
     let cap = 2 ^ usize_bits - 1 in
     let propose : List ℕ → List ℕ = λ body.
-      rewrite_bodies now.inner_depth cap now.spaces now.width (render cap false 0 now.spaces now.width body)
+      rewrite_bodies now.inner_depth cap now.spaces now.width (render_mode cap false 0 now.spaces now.width true body)
     in
     (length now.source.now ≤ now.fuel)
     × (now.output ++ rewrite_routine_tokens propose cap now.fuel now.state now.source.now

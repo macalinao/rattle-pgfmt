@@ -180,11 +180,11 @@ pub fn nested_signature(depth: usize, mut source: &[u8], remove_comments: bool, 
 fn render_body(depth: usize, body: &[u8], spaces: usize, width: usize) -> Vec<u8>
     ensures {
         result ≡ specs.rewrite_bodies depth (2 ^ usize_bits - 1) spaces width
-          (specs.render (2 ^ usize_bits - 1) false 0 spaces width body.now)
+          (specs.render_mode (2 ^ usize_bits - 1) false 0 spaces width true body.now)
     }
 {
     let options = layout::Options { spaces, width, case: 0, remove_comments: false };
-    let formatted = layout::candidate(body, &options);
+    let formatted = layout::candidate_mode(body, &options, true);
     rewrite_bodies(depth, formatted.as_slice(), spaces, width)
 }
 

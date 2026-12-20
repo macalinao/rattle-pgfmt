@@ -51,14 +51,15 @@ The reviewer implemented the Rattle layout and could recognize some style
 choices. Longer outputs were sampled at several positions. The reviewer
 re-rated the 26 changed pairs after the first revision and the 12 changed
 pairs after the second revision, and the 16 changed pairs after adding routine
-body formatting. Each revision used a fresh A/B ordering.
+body formatting, then re-rated those 16 pairs again after changing the
+procedural layout. Each revision used a fresh A/B ordering.
 The reviewer carried forward judgments for unchanged pairs. The rubric was
 statement and clause boundaries, grouping, indentation, and coherent script
 and routine layout. Ties counted toward the target. Seed `20261220` sampled
 40 of 361 scanner-accepted fixtures. The final A/B ordering used seed
-`298351`. **Rattle was at least as readable on 18 of 40** (4 preferred,
-14 ties, 21 pg_format preferred, 1 unavailable). The preceding revision
-scored 20 of 40. The target is 36 of 40.
+`711058`. **Rattle was at least as readable on 20 of 40** (5 preferred,
+15 ties, 19 pg_format preferred, 1 unavailable). The first routine-body
+revision scored 18 of 40. The target is 36 of 40.
 
 Regenerate the full side-by-side output and unified diff for each pair with
 the same pinned upstream checkout and checked formatter. The output
@@ -67,51 +68,51 @@ directory must be new. Read `pairs.md` before opening `reveal.json`.
 ```sh
 scratch=$(mktemp -d)
 python3 tools/blind_compare.py --formatter bazel-bin/pgfmt --pg-format pg_format \
-  --upstream /path/to/pgFormatter --seed 20261220 --order-seed 298351 --count 40 --out "$scratch/pairs"
+  --upstream /path/to/pgFormatter --seed 20261220 --order-seed 711058 --count 40 --out "$scratch/pairs"
 ```
 
 | Pair | Public fixture | Preferred | Layout observation |
 | ---: | --- | --- | --- |
-| 1 | `ex50.sql` | pg_format | Clear control-flow and nested statement indentation |
+| 1 | `ex50.sql` | pg_format | Better nested loop and predicate indentation |
 | 2 | `create_role.sql` | tie | Role and grant statements comparably scannable |
-| 3 | `ex17.sql` | pg_format | Clear routine structure and sequence attributes |
+| 3 | `ex17.sql` | pg_format | Clearer routine blocks and sequence options |
 | 4 | `create_table_like.sql` | pg_format | Separates introductory comments and table definitions |
-| 5 | `plancache.sql` | pg_format | Procedural blocks and PARTITION clauses are clearer |
+| 5 | `plancache.sql` | pg_format | Clearer partition clauses and prepared statements |
 | 6 | `sysviews.sql` | tie | Similar SELECT and clause structure |
 | 7 | `ex26.sql` | pg_format | Prepared INSERT and UPDATE clauses stand apart |
-| 8 | `plpgsql.sql` | pg_format | More readable declarations and procedural blocks |
+| 8 | `plpgsql.sql` | pg_format | More consistent procedural nesting |
 | 9 | `macaddr.sql` | tie | Similar SELECT layout, with different comment placement |
-| 10 | `ex3.sql` | pg_format | Splits BEGIN, OPEN FOR and the nested query |
+| 10 | `ex3.sql` | tie | Both split BEGIN and OPEN FOR into readable lines |
 | 11 | `select_distinct_on.sql` | pg_format | Keeps the DISTINCT ON keys and projected expressions separate |
-| 12 | `ex5.sql` | pg_format | Keeps BEGIN separate and indents each statement |
+| 12 | `ex5.sql` | pg_format | Breaks up the long INSERT and aligns VALUES |
 | 13 | `async.sql` | tie | Same notification call and SELECT structure |
 | 14 | `ex48.sql` | pg_format | Rule actions and operator arguments easier to find |
 | 15 | `hash_index.sql` | Rattle | psql commands retain their own lines and syntax |
-| 16 | `ex2.sql` | pg_format | Clearer procedural CASE indentation |
+| 16 | `ex2.sql` | pg_format | Separates ELSE from its statement |
 | 17 | `brin.sql` | pg_format | More structured procedural control flow |
 | 18 | `prepare.sql` | pg_format | Consistent clause and value list indentation |
-| 19 | `memoize.sql` | tie | Comparable outer query and join structure |
-| 20 | `indirect_toast.sql` | Rattle | Preserves separate psql lines and commands |
+| 19 | `memoize.sql` | tie | Comparable joins and outer SQL clauses |
+| 20 | `indirect_toast.sql` | Rattle | Retains separate psql command lines |
 | 21 | `ex101.sql` | tie | Both group arithmetic subqueries clearly; A gives the inline block comment more space |
 | 22 | `ex22.sql` | tie | Same visible layout |
 | 23 | `nls.sql` | Rattle | Preserves psql command lines; B indents the routine more clearly |
 | 24 | `maintain_every.sql` | tie | Similar statement and clause layout |
 | 25 | `identity.sql` | Rattle | Separates adjacent INSERT statements |
-| 26 | `ex107.sql` | pg_format | Better body indentation and command grouping |
-| 27 | `create_cast.sql` | pg_format | Clearer standalone CAST definitions, comparable SQL body |
-| 28 | `multirangetypes.sql` | tie | Comparable SELECT and function-call organization |
+| 26 | `ex107.sql` | Rattle | Preserves the end-of-line comment beside its query and indents the body |
+| 27 | `create_cast.sql` | pg_format | Separates optional CAST clauses more clearly |
+| 28 | `multirangetypes.sql` | tie | Comparable function calls and SELECT lists |
 | 29 | `errors.sql` | pg_format | Separates aggregate arguments |
 | 30 | `md5.sql` | tie | Same visible layout |
 | 31 | `macaddr8.sql` | tie | Similar network-address queries and clause layout |
-| 32 | `event_trigger_login.sql` | pg_format | Procedure and event-trigger lines are easier to scan |
+| 32 | `event_trigger_login.sql` | pg_format | Groups GRANT and event-trigger clauses |
 | 33 | `brin_bloom.sql` | tie | Similar table definitions and multirow lists |
-| 34 | `collate.linux.utf8.sql` | tie | Similar SELECT and collation structure |
+| 34 | `collate.linux.utf8.sql` | tie | Comparable collation and SELECT layout |
 | 35 | `name.sql` | pg_format | Easier to follow procedural blocks |
 | 36 | `ex113.sql` | unavailable | No two outputs |
 | 37 | `copyselect.sql` | pg_format | Separates the COPY destination from its query |
 | 38 | `interval.sql` | tie | Comparable interval query layout |
 | 39 | `compression.sql` | pg_format | Groups storage options over separate lines |
-| 40 | `ex78.sql` | pg_format | Better procedural statements and JOIN predicate indentation |
+| 40 | `ex78.sql` | pg_format | Aligns CASE actions and JOIN conditions |
 
 ## Representative diffs
 
@@ -141,8 +142,8 @@ backslash required by psql and keeps the query on its own lines.
 ```
 
 For a compact PL/pgSQL function, both formatters change whitespace inside the
-body. pg_format has clearer block indentation. The Rattle proof now checks
-the same inner token stream, so the lowercase body keywords stay unchanged.
+body and indent the statement under BEGIN. The Rattle proof checks the same
+inner token stream, so the lowercase body keywords stay unchanged.
 
 ```diff
 --- pg_format
@@ -153,10 +154,9 @@ the same inner token stream, so the lowercase body keywords stay unchanged.
 -BEGIN
 -    RETURN 1;
 -END;
-+begin return 1;
-+
++begin
++    return 1;
 +end;
-+
  $$
 -LANGUAGE plpgsql;
 +    LANGUAGE plpgsql;

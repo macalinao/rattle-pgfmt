@@ -25,7 +25,7 @@ pub from Rattle.pgfmt.specs.Words use same_word, any_word, bytes_equal
 pub mod Layout
 pub from Rattle.pgfmt.specs.Layout use
     State, Flags, initial, empty_flags, inline_group, pop_group, prepare, header_break, space_before_open, update_statement_style, spacing, enter_group, follow_clauses, end_token, finish_state,
-    keywords, copy_command, passthrough, preserve_gap, line_padding, Applied, step_layout, finish_output, render, render_plan, after_copy
+    keywords, copy_command, passthrough, preserve_gap, line_padding, Applied, step_layout, finish_output, render, render_mode, render_plan, after_copy
 
 pub mod Copy
 pub from Rattle.pgfmt.specs.Copy use copy_extent, copy_stdin, copy_marker, newline_byte

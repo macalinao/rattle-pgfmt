@@ -18,9 +18,9 @@ from Rattle.pgfmt.crate.needs use
     layout-copy_extent-returns-goal, layout-copy_extent-returns-then-copy_marker-goal, layout-copy_extent-loop-index-preserved-goal,
     layout-copy_stdin-returns-then-eq-goal, layout-copy_stdin-returns-then-from-in_words-goal,
     layout-copy_stdin-scan-preserved-goal, layout-copy_stdin-returns-goal,
-    layout-candidate-returns-goal, layout-candidate-returns-then-not-applied-goal, layout-candidate-render-preserved-goal
+    layout-candidate_mode-returns-goal, layout-candidate_mode-returns-then-not-applied-goal, layout-candidate_mode-render-preserved-goal
 from Rattle.pgfmt.specs.Copy use copy-extent-done, copy-extent-step, copy-stdin-empty, copy-stdin-step
-from Rattle.pgfmt.specs.Layout use render, applied-abort, applied-continue, render-done, render-step
+from Rattle.pgfmt.specs.Layout use render_mode, applied-abort, applied-continue, render-done, render-step
 from Rattle.pgfmt.specs.Formatter use nested-formatted-idempotent, short_circuit
 from Rattle.pgfmt.specs.Words use same_word, same-word-law
 from Rattle.pgfmt.specs.Lookahead use Looking, first_token, first-token-done, first-token-step, rows-tail-done, rows-tail-step
@@ -232,8 +232,8 @@ layout-multiple_rows-returns k =
     grind only (done, k.row_scan.invariant.1)
 
 
-pub layout-candidate-returns {𝓁} : layout-candidate-returns-goal {𝓁}
-layout-candidate-returns k =
+pub layout-candidate_mode-returns {𝓁} : layout-candidate_mode-returns-goal {𝓁}
+layout-candidate_mode-returns k =
     let empty : length k.render.source.now ≡ 0 =
       elim k.not-then-fuel-ne0.branch [
         inl way ↦ omega only (way.if-fuel-ne0.is, k.render.invariant.0)
@@ -244,8 +244,8 @@ layout-candidate-returns k =
         k.render.fuel k.render.state k.render.out k.render.source.now empty in
     grind only (done, k.finish_output.ensures.value, k.render.invariant.1)
 
-pub layout-candidate-returns-then-not-applied {𝓁} : layout-candidate-returns-then-not-applied-goal {𝓁}
-layout-candidate-returns-then-not-applied k =
+pub layout-candidate_mode-returns-then-not-applied {𝓁} : layout-candidate_mode-returns-then-not-applied-goal {𝓁}
+layout-candidate_mode-returns-then-not-applied k =
     let nonempty : 0 < length k.render.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
     let o = k.args.options.now in
     let recurrence = render-step (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
@@ -257,8 +257,8 @@ layout-candidate-returns-then-not-applied k =
         k.borrow-render_unit.new k.borrow-render_unit-then-not-is_empty.new applied in
     grind only (abort, step, k.render.invariant.1, k.new.ensures.value)
 
-pub layout-candidate-render-preserved {𝓁} : layout-candidate-render-preserved-goal {𝓁}
-layout-candidate-render-preserved k =
+pub layout-candidate_mode-render-preserved {𝓁} : layout-candidate_mode-render-preserved-goal {𝓁}
+layout-candidate_mode-render-preserved k =
     let nonempty : 0 < length k.render.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
     let o = k.args.options.now in
     let recurrence = render-step (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
@@ -380,7 +380,7 @@ routine-rewrite_bodies-body_tokens-preserved k =
     let cap = 2 ^ usize_bits - 1 in
     let propose : List ℕ → List ℕ = λ body.
       rewrite_bodies k.inner_depth.result cap k.args.spaces k.args.width
-        (render cap false 0 k.args.spaces k.args.width body) in
+        (render_mode cap false 0 k.args.spaces k.args.width true body) in
     let nonempty : 0 < length k.body_tokens.source.now =
       grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
     let positive : 0 < k.body_tokens.fuel = omega only (k.if-fuel-ne0.is) in
