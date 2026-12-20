@@ -1,0 +1,66 @@
+#![targets("x86_64-linux")]
+
+mod layout;
+mod lex;
+
+use std::io::{self, Read, Write};
+
+fn number(input: &[u8]) -> Option<usize> {
+    if input.is_empty() {
+        return None;
+    }
+    let mut value: usize = 0;
+    for &byte in input {
+        if !matches!(byte, b'0'..=b'9') {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(usize::from(byte.saturating_sub(b'0')))?;
+    }
+    Some(value)
+}
+
+#[unconfined]
+fn options() -> Option<layout::Options> {
+    let mut options = layout::Options { spaces: 4, case: 2, width: 0, remove_comments: false };
+    let mut args = std::env::args();
+    let _program = args.next_bytes();
+    while let Some(arg) = args.next_bytes() {
+        if arg == b"-s" || arg == b"--spaces" {
+            options.spaces = number(args.next_bytes()?)?;
+            if options.spaces > 128 {
+                return None;
+            }
+        } else if arg == b"-u" || arg == b"--keyword-case" {
+            options.case = match args.next_bytes()? {
+                b"0" => 0,
+                b"1" => 1,
+                b"2" => 2,
+                _ => return None,
+            };
+        } else if arg == b"-w" || arg == b"--wrap-limit" {
+            options.width = number(args.next_bytes()?)?;
+        } else if arg == b"--nocomment" {
+            options.remove_comments = true;
+        } else if arg != b"-" {
+            return None;
+        }
+    }
+    Some(options)
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(options) = options() else {
+        eprintln!("Usage: pgfmt [-s SPACES] [-u 0|1|2] [-w WIDTH] [--nocomment] < input.sql");
+        return 2;
+    };
+    let mut input = Vec::new();
+    if io::stdin().read_to_end(&mut input).is_err() {
+        return 1;
+    }
+    let output = layout::format(input.as_slice(), &options);
+    if io::stdout().write_all(output.as_slice()).is_err() {
+        return 1;
+    }
+    0
+}

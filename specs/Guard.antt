@@ -1,0 +1,38 @@
+-- A deterministic proposal is accepted only when it is a fixed point and its
+-- projected token stream agrees with the original. This model is independent
+-- of the imperative scanner and renderer.
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub keep {ℓ} : {A : Type ℓ} → Bool → A → A → A
+keep accepted original proposal = cond accepted proposal original
+
+pub preserves {ℓ k} :
+    {A : Type ℓ} {T : Type k} (view : A → T)
+    (accepted : Bool) (original proposal : A)
+    → (accepted ≡ true → view proposal ≡ view original)
+    → view (keep accepted original proposal) ≡ view original
+preserves _ false _ _ _ = refl
+preserves _ true _ _ sound = sound refl
+
+abbrev pub guard {ℓ} : {A : Type ℓ} → (A → A) → (A → A → Bool) → A → A
+guard propose accepts x = keep (accepts x (propose x)) x (propose x)
+
+pub idempotent {ℓ} :
+    {A : Type ℓ} (propose : A → A) (accepts : A → A → Bool)
+    → ((x y : A) → accepts x y ≡ true → propose y ≡ y)
+    → (x : A) → guard propose accepts (guard propose accepts x) ≡ guard propose accepts x
+idempotent {A} propose accepts sound x = step (accepts x (propose x)) refl
+  where
+    step : (ok : Bool) → accepts x (propose x) ≡ ok
+        → guard propose accepts (keep ok x (propose x)) ≡ keep ok x (propose x)
+    step false e = ap (λ b. keep b x (propose x)) e
+    step true e = fixed (propose x) (sound x (propose x) e)
+      where
+        fixed : (y : A) → propose y ≡ y → guard propose accepts y ≡ y
+        fixed y e =
+          ap (λ p. keep (accepts y p) y p) e ∙ same (accepts y y)
+          where
+            same : (b : Bool) → keep b y y ≡ y
+            same false = refl
+            same true = refl

@@ -1,0 +1,279 @@
+use crate::lex;
+
+#[derive(Drop)]
+pub struct Options {
+    pub spaces: usize,
+    pub case: u8,
+    pub width: usize,
+    pub remove_comments: bool,
+}
+
+fn word(bytes: &[u8], spelling: &[u8]) -> bool {
+    bytes.eq_ignore_ascii_case(spelling)
+}
+
+fn in_words(bytes: &[u8], spellings: &[&[u8]]) -> bool {
+    for spelling in spellings {
+        if word(bytes, *spelling) {
+            return true;
+        }
+    }
+    false
+}
+
+fn keyword(bytes: &[u8]) -> bool {
+    in_words(bytes, &[
+        b"all", b"alter", b"and", b"any", b"as", b"asc", b"begin", b"between", b"by",
+        b"case", b"cast", b"check", b"collate", b"column", b"commit", b"conflict",
+        b"constraint", b"create", b"cross", b"default", b"delete", b"desc", b"distinct",
+        b"do", b"drop", b"else", b"end", b"except", b"exists", b"false", b"fetch",
+        b"filter", b"for", b"foreign", b"from", b"full", b"function", b"grant", b"group",
+        b"having", b"if", b"in", b"index", b"inner", b"insert", b"intersect", b"into",
+        b"is", b"join", b"key", b"language", b"lateral", b"left", b"like", b"limit",
+        b"materialized", b"natural", b"not", b"null", b"offset", b"on", b"or", b"order",
+        b"outer", b"over", b"partition", b"primary", b"procedure", b"recursive",
+        b"references", b"replace", b"returning", b"returns", b"revoke", b"right",
+        b"rollback", b"select", b"set", b"table", b"then", b"true", b"truncate", b"union",
+        b"unique", b"update", b"using", b"values", b"view", b"when", b"where", b"window",
+        b"with",
+    ])
+}
+
+fn comment(kind: u8) -> bool {
+    kind == lex::COMMENT || kind == lex::LINE_COMMENT
+}
+
+fn append(out: &mut Vec<u8>, bytes: &[u8]) {
+    for &byte in bytes {
+        out.push(byte);
+    }
+}
+
+fn emit(out: &mut Vec<u8>, bytes: &[u8], case: u8) {
+    for &byte in bytes {
+        out.push(match case {
+            1 => byte.to_ascii_lowercase(),
+            2 => byte.to_ascii_uppercase(),
+            _ => byte,
+        });
+    }
+}
+
+fn newline(out: &mut Vec<u8>, indent: usize, spaces: usize) -> usize {
+    out.push(b'\n');
+    let count = indent.min(128).saturating_mul(spaces);
+    for _ in 0..count {
+        out.push(b' ');
+    }
+    count
+}
+
+fn line_break(bytes: &[u8]) -> bool {
+    for &byte in bytes {
+        if byte == b'\n' || byte == b'\r' {
+            return true;
+        }
+    }
+    false
+}
+
+fn significant(mut source: &[u8], remove_comments: bool) -> (u8, &[u8], &[u8]) {
+    while !source.is_empty() {
+        let (kind, token, rest) = lex::next(source);
+        if kind != lex::SPACE && !(remove_comments && comment(kind)) {
+            return (kind, token, rest);
+        }
+        source = rest;
+    }
+    (lex::SPACE, b"", b"")
+}
+
+fn same_tokens(mut input: &[u8], mut output: &[u8], remove_comments: bool, case: u8) -> bool {
+    loop {
+        let (left_kind, left, input_rest) = significant(input, remove_comments);
+        let (right_kind, right, output_rest) = significant(output, remove_comments);
+        if left_kind != right_kind {
+            return false;
+        }
+        if left_kind == lex::SPACE {
+            return true;
+        }
+        if case != 0 && left_kind == lex::WORD && keyword(left) {
+            if !word(left, right) {
+                return false;
+            }
+        } else if left != right {
+            return false;
+        }
+        input = input_rest;
+        output = output_rest;
+    }
+}
+
+fn candidate(mut source: &[u8], options: &Options) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut groups: Vec<(bool, bool, bool)> = Vec::new();
+    let mut depth: usize = 0;
+    let mut column: usize = 0;
+    let mut clause = false;
+    let mut list = false;
+    let mut after_clause = false;
+    let mut table = false;
+    let mut join_prefix = false;
+    let mut case_depth: usize = 0;
+    let mut previous: &[u8] = b"";
+    let mut prior_kind = lex::SPACE;
+    let mut gap: &[u8] = b"";
+    let mut previous_string = false;
+    while !source.is_empty() {
+        let (kind, token, rest) = lex::next(source);
+        source = rest;
+        if kind == lex::SPACE {
+            gap = token;
+            continue;
+        }
+        if options.remove_comments && comment(kind) {
+            continue;
+        }
+        // psql commands and COPY data use line semantics outside the SQL lexer.
+        if kind == lex::META || token == b":" || (kind == lex::WORD && word(token, b"copy")) {
+            return Vec::new();
+        }
+        let is_word = kind == lex::WORD;
+        let open = token == b"(";
+        let close = token == b")";
+        let inline = match groups.last() {
+            Some(group) => !group.0,
+            None => false,
+        };
+        let mut closing_block = false;
+        if close {
+            if let Some((block, outer_clause, outer_list)) = groups.pop() {
+                closing_block = block;
+                if block {
+                    depth = depth.saturating_sub(1);
+                }
+                clause = outer_clause;
+                list = outer_list;
+            }
+        }
+        let clause_head = is_word && !inline && in_words(token, &[
+            b"select", b"from", b"where", b"having", b"group", b"order", b"returning",
+        ]);
+        let by = is_word && word(token, b"by");
+        let clause_suffix = (by && in_words(previous, &[b"group", b"order"]))
+            || (is_word && in_words(token, &[b"distinct", b"all"]) && word(previous, b"select"));
+        let join = is_word && !inline && in_words(token, &[
+            b"join", b"left", b"right", b"inner", b"outer", b"full", b"cross", b"natural",
+        ]);
+        let after_set = is_word && in_words(token, &[b"union", b"intersect", b"except", b"limit", b"offset"]);
+        let logical = is_word && !inline && in_words(token, &[b"and", b"or"]);
+        let then_or_else = is_word && in_words(token, &[b"then", b"else"]);
+        let case_end = case_depth > 0 && is_word && word(token, b"end");
+        let case_else = case_depth > 0 && is_word && word(token, b"else");
+        let comma_break = previous == b"," && !inline && list;
+        let open_block = previous == b"(" && !inline;
+        let semicolon = previous == b";" && groups.is_empty();
+        let indent = if clause_head || after_set || closing_block {
+            depth
+        } else {
+            depth.saturating_add(if clause { 1 } else { 0 })
+        };
+        let case_indent = case_depth.saturating_sub(if case_end || case_else { 1 } else { 0 });
+        let break_line = closing_block || clause_head || after_set || (join && !join_prefix)
+            || logical || case_end || case_else || comma_break || open_block || semicolon
+            || (after_clause && !clause_suffix)
+            || (case_depth > 0 && in_words(previous, &[b"then", b"else"]))
+            || prior_kind == lex::LINE_COMMENT
+            || (comment(kind) && line_break(gap));
+        let tight = token == b";" || token == b"," || close || token == b"]"
+            || token == b"." || previous == b"." || token == b"::" || previous == b"::"
+            || token == b"[" || previous == b"[" || previous == b"("
+            || (open && !table && !in_words(previous, &[b"as", b"in", b"values", b"check", b"exists", b"from", b"where"]))
+            || (kind == lex::OP && matches!(at_operator(token), b'+' | b'-') && prior_kind == lex::OP);
+        let wrap = options.width > 0 && !tight
+            && column.saturating_add(token.len()).saturating_add(1) > options.width;
+        if !previous.is_empty() {
+            if previous_string && kind == lex::STRING {
+                // PostgreSQL interprets newline-separated string continuations specially.
+                append(&mut out, gap);
+            } else if break_line || wrap {
+                if semicolon {
+                    out.push(b'\n');
+                }
+                column = newline(&mut out, indent.saturating_add(case_indent), options.spaces);
+            } else if !tight {
+                out.push(b' ');
+                column = column.saturating_add(1);
+            }
+        }
+        emit(&mut out, token, if is_word && keyword(token) { options.case } else { 0 });
+        column = column.saturating_add(token.len());
+
+        if open {
+            let (next_kind, next, _) = significant(rest, options.remove_comments);
+            let block = table || (next_kind == lex::WORD && in_words(next, &[b"select", b"with"]));
+            groups.push((block, clause, list));
+            if block {
+                depth = depth.saturating_add(1);
+                clause = false;
+                list = table;
+            }
+            table = false;
+        }
+        if clause_head {
+            clause = true;
+            list = !in_words(token, &[b"where", b"having"]);
+        }
+        if is_word && word(token, b"table") && in_words(previous, &[b"create", b"temporary", b"unlogged"]) {
+            table = true;
+        }
+        if is_word && word(token, b"case") {
+            case_depth = case_depth.saturating_add(1);
+        } else if case_end {
+            case_depth = case_depth.saturating_sub(1);
+        }
+        if token == b";" && groups.is_empty() {
+            clause = false;
+            list = false;
+            table = false;
+            case_depth = 0;
+        }
+        if kind == lex::STRING {
+            previous_string = true;
+        } else if !comment(kind) {
+            previous_string = false;
+        }
+        after_clause = clause_head || clause_suffix;
+        join_prefix = join && !word(token, b"join");
+        previous = token;
+        prior_kind = kind;
+        gap = b"";
+    }
+    if !out.is_empty() {
+        out.push(b'\n');
+    }
+    out
+}
+
+fn at_operator(token: &[u8]) -> u8 {
+    if token.len() == 1 { lex::at(token, 0) } else { 0 }
+}
+
+fn select(input: &[u8], proposal: Vec<u8>, accepted: bool) -> Vec<u8>
+    ensures { result ≡ specs.keep accepted input.now proposal }
+{
+    if accepted {
+        proposal
+    } else {
+        lex::reassemble(input)
+    }
+}
+
+/// Only publish a layout that preserves the scanned tokens and is a fixed point.
+pub fn format(input: &[u8], options: &Options) -> Vec<u8> {
+    let output = candidate(input, options);
+    let accepted = same_tokens(input, output.as_slice(), options.remove_comments, options.case)
+        && output.as_slice() == candidate(output.as_slice(), options).as_slice();
+    select(input, output, accepted)
+}

@@ -1,0 +1,302 @@
+// The scanner keeps opaque spans as bytes, including malformed trailing input.
+pub const SPACE: u8 = 0;
+pub const WORD: u8 = 1;
+pub const STRING: u8 = 2;
+pub const COMMENT: u8 = 3;
+pub const LINE_COMMENT: u8 = 4;
+pub const META: u8 = 5;
+pub const OP: u8 = 6;
+pub const PUNCT: u8 = 7;
+pub const NUMBER: u8 = 8;
+pub const IDENT: u8 = 9;
+pub const DOLLAR: u8 = 10;
+
+#[total]
+pub fn at(bytes: &[u8], i: usize) -> u8 {
+    match bytes.get(i) {
+        Some(value) => *value,
+        None => 0,
+    }
+}
+
+#[total]
+pub fn space(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 12 | 11)
+}
+
+#[total]
+fn letter(c: u8) -> bool {
+    matches!(c, b'a'..=b'z' | b'A'..=b'Z' | b'_') || c >= 128
+}
+
+#[total]
+fn digit(c: u8) -> bool {
+    matches!(c, b'0'..=b'9')
+}
+
+#[total]
+fn word_continuation(c: u8) -> bool {
+    letter(c) || digit(c) || c == b'$'
+}
+
+#[total]
+fn operator(c: u8) -> bool {
+    matches!(c, b'+' | b'-' | b'*' | b'/' | b'<' | b'>' | b'=' | b'~' | b'!'
+        | b'@' | b'#' | b'%' | b'^' | b'&' | b'|' | b'`' | b'?')
+}
+
+#[total]
+fn op_keeps_sign(c: u8) -> bool {
+    matches!(c, b'~' | b'!' | b'@' | b'#' | b'%' | b'^' | b'&' | b'|' | b'`' | b'?')
+}
+
+#[total]
+fn pair(bytes: &[u8], i: usize, first: u8, second: u8) -> bool {
+    at(bytes, i) == first && at(bytes, i.saturating_add(1)) == second
+}
+
+#[total]
+fn line(bytes: &[u8]) -> usize {
+    for i in 0..bytes.len() {
+        if matches!(at(bytes, i), b'\r' | b'\n') {
+            return i;
+        }
+    }
+    bytes.len()
+}
+
+#[total]
+fn quoted(bytes: &[u8], start: usize, delimiter: u8, escape: bool) -> usize {
+    let mut skip = false;
+    for i in start..bytes.len() {
+        if skip {
+            skip = false;
+        } else if at(bytes, i) == delimiter {
+            let next = i.saturating_add(1);
+            if at(bytes, next) == delimiter {
+                skip = true;
+            } else {
+                return next;
+            }
+        } else if escape && at(bytes, i) == b'\\' {
+            skip = true;
+        }
+    }
+    bytes.len()
+}
+
+#[total]
+fn comment(bytes: &[u8]) -> usize {
+    let mut depth: usize = 1;
+    let mut skip = false;
+    for i in 2..bytes.len() {
+        if skip {
+            skip = false;
+        } else if pair(bytes, i, b'/', b'*') {
+            depth = depth.saturating_add(1);
+            skip = true;
+        } else if pair(bytes, i, b'*', b'/') {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return i.saturating_add(2);
+            }
+            skip = true;
+        }
+    }
+    bytes.len()
+}
+
+#[total]
+fn dollar_delimiter(bytes: &[u8]) -> usize {
+    let first = at(bytes, 1);
+    if first == b'$' {
+        return 2;
+    }
+    if letter(first) {
+        for i in 2..bytes.len() {
+            let c = at(bytes, i);
+            if c == b'$' {
+                return i.saturating_add(1);
+            }
+            if !letter(c) && !digit(c) {
+                break;
+            }
+        }
+    }
+    0
+}
+
+#[total]
+fn dollar_quoted(bytes: &[u8], delimiter_len: usize) -> usize {
+    let (delimiter, _) = bytes.split_at(delimiter_len.min(bytes.len()));
+    for i in delimiter_len..bytes.len() {
+        if at(bytes, i) == b'$' {
+            let (_, rest) = bytes.split_at(i.min(bytes.len()));
+            if rest.starts_with(delimiter) {
+                return i.saturating_add(delimiter_len);
+            }
+        }
+    }
+    bytes.len()
+}
+
+#[total]
+fn digits(bytes: &[u8], start: usize, base: u8) -> usize {
+    for i in start..bytes.len() {
+        let c = at(bytes, i);
+        let good = match base {
+            2 => matches!(c, b'0' | b'1'),
+            8 => matches!(c, b'0'..=b'7'),
+            16 => digit(c) || matches!(c, b'a'..=b'f' | b'A'..=b'F'),
+            _ => digit(c),
+        };
+        if !good && c != b'_' {
+            return i;
+        }
+    }
+    bytes.len()
+}
+
+#[total]
+fn numeric(bytes: &[u8]) -> usize {
+    if at(bytes, 0) == b'0' {
+        match at(bytes, 1) {
+            b'x' | b'X' => return digits(bytes, 2, 16),
+            b'o' | b'O' => return digits(bytes, 2, 8),
+            b'b' | b'B' => return digits(bytes, 2, 2),
+            _ => {}
+        }
+    }
+    let mut end = digits(bytes, 0, 10);
+    if at(bytes, end) == b'.' && at(bytes, end.saturating_add(1)) != b'.' {
+        end = digits(bytes, end.saturating_add(1), 10);
+    }
+    if matches!(at(bytes, end), b'e' | b'E') {
+        let mut exponent = end.saturating_add(1);
+        if matches!(at(bytes, exponent), b'+' | b'-') {
+            exponent = exponent.saturating_add(1);
+        }
+        if digit(at(bytes, exponent)) {
+            end = digits(bytes, exponent, 10);
+        }
+    }
+    end
+}
+
+#[total]
+fn operator_len(bytes: &[u8]) -> usize {
+    let mut end = 1;
+    let mut can_end_in_sign = false;
+    let mut without_sign = 1;
+    for i in 0..bytes.len() {
+        let c = at(bytes, i);
+        if !operator(c) || pair(bytes, i, b'-', b'-') || pair(bytes, i, b'/', b'*') {
+            break;
+        }
+        end = i.saturating_add(1);
+        can_end_in_sign = can_end_in_sign || op_keeps_sign(c);
+        if c != b'+' && c != b'-' {
+            without_sign = end;
+        }
+    }
+    if can_end_in_sign { end } else { without_sign }
+}
+
+#[total]
+fn classify(bytes: &[u8]) -> (u8, usize) {
+    let c = at(bytes, 0);
+    if space(c) {
+        for i in 1..bytes.len() {
+            if !space(at(bytes, i)) {
+                return (SPACE, i);
+            }
+        }
+        return (SPACE, bytes.len());
+    }
+    if c == b'\\' {
+        return (META, line(bytes));
+    }
+    if pair(bytes, 0, b'-', b'-') {
+        return (LINE_COMMENT, line(bytes));
+    }
+    if pair(bytes, 0, b'/', b'*') {
+        return (COMMENT, comment(bytes));
+    }
+    if c == b'\'' {
+        return (STRING, quoted(bytes, 1, b'\'', false));
+    }
+    if c == b'"' {
+        return (IDENT, quoted(bytes, 1, b'"', false));
+    }
+    if matches!(c, b'e' | b'E' | b'b' | b'B' | b'x' | b'X' | b'n' | b'N') && at(bytes, 1) == b'\'' {
+        return (STRING, quoted(bytes, 2, b'\'', c == b'e' || c == b'E'));
+    }
+    if matches!(c, b'u' | b'U') && at(bytes, 1) == b'&' {
+        match at(bytes, 2) {
+            b'\'' => return (STRING, quoted(bytes, 3, b'\'', false)),
+            b'"' => return (IDENT, quoted(bytes, 3, b'"', false)),
+            _ => {}
+        }
+    }
+    if c == b'$' {
+        let delimiter = dollar_delimiter(bytes);
+        if delimiter != 0 {
+            return (DOLLAR, dollar_quoted(bytes, delimiter));
+        }
+        if digit(at(bytes, 1)) {
+            return (IDENT, digits(bytes, 1, 10));
+        }
+    }
+    if digit(c) || (c == b'.' && digit(at(bytes, 1))) {
+        return (NUMBER, numeric(bytes));
+    }
+    if letter(c) {
+        for i in 1..bytes.len() {
+            if !word_continuation(at(bytes, i)) {
+                return (WORD, i);
+            }
+        }
+        return (WORD, bytes.len());
+    }
+    if operator(c) {
+        return (OP, operator_len(bytes));
+    }
+    if pair(bytes, 0, b':', b':') || pair(bytes, 0, b':', b'=') || pair(bytes, 0, b'.', b'.') {
+        return (PUNCT, 2);
+    }
+    (PUNCT, 1)
+}
+
+/// Each step partitions the original byte slice, even if it ends mid-token.
+#[total]
+pub fn next(bytes: &[u8]) -> (u8, &[u8], &[u8])
+    ensures bytes { result.1.now ++ result.2.now ≡ bytes.now }
+    ensures progress { 0 < length bytes.now → length result.2.now < length bytes.now }
+{
+    let (kind, size) = classify(bytes);
+    let (token, rest) = bytes.split_at(size.max(1).min(bytes.len()));
+    (kind, token, rest)
+}
+
+#[total]
+fn append(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    for &byte in bytes {
+        out.push(byte);
+    }
+}
+
+/// Concatenate the successive token slices, including trivia.
+#[total]
+pub fn reassemble(mut remaining: &[u8]) -> Vec<u8>
+    ensures { result ≡ remaining.now }
+{
+    let mut out = Vec::new();
+    while !remaining.is_empty() {
+        let (_, token, rest) = next(remaining);
+        append(&mut out, token);
+        remaining = rest;
+    }
+    out
+}
