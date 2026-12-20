@@ -150,3 +150,18 @@ A second formatter pass checks byte idempotence.
 [Rattle]: https://github.com/anthropics/rattle
 [upstream threat model]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md
 [independently reproduced compiler]: https://github.com/anthropics/rattle/issues/13
+
+## Editor highlighting
+
+GitHub highlights `.rt` files as Rust. The pinned Rattle checkout includes
+[AnTT editor grammars] and has no Rattle grammar. For Rattle-specific keywords
+and contracts, open this checkout in a VS Code extension development window.
+
+```sh
+code --extensionDevelopmentPath="$PWD/editors/vscode-rattle" .
+```
+
+The [Rattle TextMate grammar](editors/vscode-rattle/syntaxes/rattle.tmLanguage.json)
+can also be loaded in other TextMate-compatible editors.
+
+[AnTT editor grammars]: https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/antt/editors

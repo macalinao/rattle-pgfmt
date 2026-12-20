@@ -1,0 +1,16 @@
+{
+  "name": "rattle-pgfmt-rattle-syntax",
+  "displayName": "Rattle Syntax",
+  "description": "TextMate highlighting for the Rattle language",
+  "version": "0.1.0",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      { "id": "rattle", "aliases": ["Rattle"], "extensions": [".rt"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "rattle", "scopeName": "source.rattle", "path": "./syntaxes/rattle.tmLanguage.json" }
+    ]
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "name": "Rattle",
+  "scopeName": "source.rattle",
+  "fileTypes": [
+    "rt"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "match": "(?<![A-Za-z_0-9])b?'(?:[^'\\\\\\n]|\\\\(?:x[\\da-fA-F]{2}|u\\{[\\da-fA-F_]+\\}|.))'",
+      "name": "string.quoted.single.rattle"
+    },
+    {
+      "begin": "\\b(?:br|r)(#*)\"",
+      "end": "\"\\1",
+      "name": "string.quoted.double.raw.rattle"
+    },
+    {
+      "begin": "(?:\\bb)?\"",
+      "end": "\"",
+      "name": "string.quoted.double.rattle",
+      "patterns": [
+        {
+          "match": "\\\\(?:x[\\da-fA-F]{2}|u\\{[\\da-fA-F_]+\\}|.)",
+          "name": "constant.character.escape.rattle"
+        }
+      ]
+    },
+    {
+      "match": "#!?\\s*\\[\\s*[A-Za-z_][A-Za-z_0-9]*",
+      "name": "meta.attribute.rattle"
+    },
+    {
+      "match": "'[A-Za-z_][A-Za-z_0-9]*",
+      "name": "storage.modifier.lifetime.rattle"
+    },
+    {
+      "match": "\\b(?:requires|ensures|ghost|invariant|decreases)\\b",
+      "name": "keyword.other.contract.rattle"
+    },
+    {
+      "match": "\\b(?:as|async|await|break|const|continue|else|enum|extern|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|static|struct|trait|type|unsafe|use|where|while)\\b",
+      "name": "keyword.control.rattle"
+    },
+    {
+      "match": "\\b(?:bool|char|str|[iu](?:8|16|32|64|128|size)|f(?:32|64))\\b",
+      "name": "storage.type.rattle"
+    },
+    {
+      "match": "\\b(?:true|false|Self|self|super|crate)\\b",
+      "name": "constant.language.rattle"
+    },
+    {
+      "match": "\\b(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?)(?:[iu](?:8|16|32|64|128|size)|f(?:32|64))?\\b",
+      "name": "constant.numeric.rattle"
+    },
+    {
+      "match": "(?:\u2261|\u2260|\u2264|\u2265|\u2192|\u2190|\u03bb|\u2200|\u2203|\u2227|\u2228|\u00ac|\u00d7|\u228e|=>|->|::|[-+*/%&|^!~=<>?])",
+      "name": "keyword.operator.rattle"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "match": "//.*$",
+          "name": "comment.line.double-slash.rattle"
+        },
+        {
+          "begin": "/\\*",
+          "end": "\\*/",
+          "name": "comment.block.rattle",
+          "patterns": [
+            {
+              "include": "#comments-block"
+            }
+          ]
+        }
+      ]
+    },
+    "comments-block": {
+      "begin": "/\\*",
+      "end": "\\*/",
+      "name": "comment.block.rattle",
+      "patterns": [
+        {
+          "include": "#comments-block"
+        }
+      ]
+    }
+  }
+}
