@@ -1124,6 +1124,106 @@ a trailing row-lock clause (`combocid.sql`).
      AND enabled;
 ```
 
+## Cursor queries, row locks and VALUES sources
+
+PL/pgSQL OPEN starts a nested statement after FOR, including when the query
+begins with a CTE. Query locks get a line of their own. A multirow VALUES
+source in a view gets one line per row. MATCH FULL stays with the foreign key.
+
+The Bazel theorem check and verdict passed. The full comparison found zero
+guard fallbacks on 361 scanner-accepted public inputs and 323 scanner-accepted
+migration inputs. All 692 native lexical round trips, significant-token
+comparisons and second passes passed. Both previously documented guard
+fallbacks remain scanner-rejected.
+
+The fresh sample scored **34 of 40** (27 Rattle preferences and 7 ties).
+The preceding sample reached 39 of 40 after the reviewer re-rated its four
+targeted losses. All saved seeds were regenerated. For their published
+scores, the reviewer revisited changed pairs previously rated as losses or
+unavailable and carried forward other decisions.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 822000 | 36 | 12 | 24 | 3 | 1 | 36 |
+| 20261221 | 822001 | 34 | 18 | 17 | 4 | 1 | 35 |
+| 20261222 | 822002 | 32 | 14 | 18 | 7 | 1 | 32 |
+| 20261223 | 822003 | 37 | 21 | 16 | 2 | 1 | 37 |
+| 20261224 | 822004 | 36 | 20 | 16 | 4 | 0 | 36 |
+| 20261225 | 822005 | 36 | 15 | 21 | 4 | 0 | 36 |
+| 20261226 | 822006 | 37 | 16 | 21 | 2 | 1 | 37 |
+| 20261227 | 822007 | 38 | 23 | 15 | 1 | 1 | 38 |
+| 20261228 | 822008 | 37 | 24 | 13 | 1 | 2 | 37 |
+| 20261229 | 822009 | 39 | 20 | 19 | 1 | 0 | 39 |
+| 20261230 | 822010 | 37 | 23 | 14 | 3 | 0 | 37 |
+| 20261231 | 822011 | 35 | 26 | 13 | 1 | 0 | 39 |
+| 20270101 | 830881 | — | 27 | 7 | 6 | 0 | 34 |
+
+Paired benchmark median was 1.320 ms per fixture and 0.416 s for the 1 MiB
+file. The speed baseline on the same host was 1.190 ms and 0.364 s.
+Fixture throughput was 3.868 MiB/s against the baseline's 4.399 MiB/s.
+The incremental checked build took 195 s on this run.
+
+The trial command above regenerates the masked SQL and unified diffs with
+these seeds. The fresh decisions follow.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `ex17.sql` | tie | Both keep the routine operations coherent, with different choices about breaking short sequence clauses |
+| 2 | `multirangetypes.sql` | Rattle | Keeps the range functions and their arguments together |
+| 3 | `ex74.sql` | Rattle | The separate closing parenthesis marks the end of the CTE before INSERT |
+| 4 | `ex107.sql` | Rattle | Keeps routine attributes and the trailing SQL annotation aligned |
+| 5 | `ex82.sql` | Rattle | Closes the nested CTE clearly and keeps parenthesized Boolean expressions together |
+| 6 | `alter_operator.sql` | pg_format | Body indentation makes the short dollar-quoted routines easier to identify within their declarations |
+| 7 | `matview.sql` | Rattle | Compact calls and nested query blocks are easy to scan |
+| 8 | `select_distinct_on.sql` | Rattle | Compact EXPLAIN keeps attention on the DISTINCT query |
+| 9 | `ex56.sql` | Rattle | Qualified view names remain whole and DEFAULT VALUES stays together |
+| 10 | `drop_if_exists.sql` | pg_format | CREATE GROUP and other short administrative commands are easier to locate |
+| 11 | `numeric.sql` | Rattle | Keeps CTE column aliases and numeric input-check calls compact |
+| 12 | `ex109.sql` | Rattle | Keeps FETCH and MOVE together with their cursor and INTO target |
+| 13 | `ex104.sql` | tie | Both keep the condition and its trailing comment recognizable |
+| 14 | `md5.sql` | tie | Equivalent layout in the displayed statements |
+| 15 | `with.sql` | Rattle | Compact CTE aliases make consecutive recursive examples easier to scan |
+| 16 | `ex47.sql` | Rattle | Closing the CTE on its own line distinguishes it from the following INSERT |
+| 17 | `xmlmap.sql` | tie | Equivalent layout in the displayed statements |
+| 18 | `mvcc.sql` | pg_format | The test inside the DO block has clearer nested indentation |
+| 19 | `index_including.sql` | Rattle | Keeps ADD UNIQUE USING INDEX intact and separates the query predicate |
+| 20 | `gist.sql` | Rattle | Storage options group visibly, and short EXPLAIN clauses stay on one line |
+| 21 | `errors.sql` | tie | Table definition and statement boundaries are comparably clear |
+| 22 | `predicate.sql` | Rattle | Compact EXPLAIN options keep the regression queries visible |
+| 23 | `ex16.sql` | Rattle | Compact DEFAULT calls keep column declarations together |
+| 24 | `compression_lz4.sql` | Rattle | Keeps psql branch indentation and short compression calls together |
+| 25 | `write_parallel.sql` | Rattle | Keeps EXPLAIN and SELECT INTO compact |
+| 26 | `join_hash.sql` | Rattle | The short EXPLAIN stays together and compact calls make the surrounding test queries easier to follow |
+| 27 | `subscription.sql` | Rattle | Preserves distinct psql setup commands and readable subscription alterations |
+| 28 | `ex116.sql` | Rattle | Custom operator names remain recognizable as units |
+| 29 | `ex84.sql` | tie | The SELECT projection and qualified identifiers have equivalent layout |
+| 30 | `compression.sql` | Rattle | Compact calls and ALTER actions make the test assertions easy to find |
+| 31 | `alter_generic.sql` | Rattle | Keeps psql commands and ALTER FUNCTION annotations with their own statements |
+| 32 | `ex44.sql` | Rattle | Clearly distinguishes outer Boolean branches while leaving short parenthesized predicates intact |
+| 33 | `ex22.sql` | tie | Equivalent layout in the displayed statements |
+| 34 | `random.sql` | Rattle | Keeps aggregate filter predicates and inline annotations together |
+| 35 | `json_encoding.sql` | Rattle | Keeps inline test annotations and separate psql branch directives |
+| 36 | `create_schema.sql` | Rattle | Aligns schema children and the closing boundaries of their table definitions |
+| 37 | `ex110.sql` | Rattle | Compact nested calls and inline comments keep query clauses easy to scan |
+| 38 | `ex94.sql` | pg_format | Distinguishes the tested quoted names and literals and keeps the short examples compact |
+| 39 | `ex80.sql` | pg_format | Makes the two table declarations inside the procedural block easier to distinguish |
+| 40 | `ex72.sql` | pg_format | Keeps procedural indentation and the routine option easy to scan |
+
+The fresh losses include routine indentation (`alter_operator.sql` and
+`ex72.sql`), short utility commands (`drop_if_exists.sql`), indentation
+inside unqualified DO blocks (`mvcc.sql` and `ex80.sql`), and compact
+queries testing quoted names and literals (`ex94.sql`).
+
+```diff
+-    id integer REFERENCES refkey (id) MATCH
+-    FULL NOT DEFERRABLE
++    id integer REFERENCES refkey (id) MATCH FULL NOT DEFERRABLE
+@@
+-    id BETWEEN(1 + 2) AND 10 FOR NO KEY UPDATE;
++    id BETWEEN (1 + 2) AND 10
++FOR NO KEY UPDATE;
+```
+
 ## Representative diffs
 
 Grouped DDL puts storage options on separate lines and keeps partition

@@ -527,8 +527,10 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
         state.update = word(token, b"update");
         state.delete = word(token, b"delete");
     }
-    let values = is_word & state.insert & !inline & word(token, b"values") & !word(state.previous, b"default");
-    let values_rows = values && multiple_rows(rest, remove_comments);
+    let values_head = is_word & !inline & word(token, b"values") & !word(state.previous, b"default");
+    let values_rows = values_head && (state.insert | statement_start | word(state.previous, b"as"))
+        && multiple_rows(rest, remove_comments);
+    let values = (values_head & state.insert) | values_rows;
     let delete_from = state.delete & is_word & word(token, b"from") & word(state.previous, b"delete");
     let delete_where = state.delete & is_word & !inline & word(token, b"where");
     let update_clause = is_word & !inline & ((state.update & (word(token, b"update") | word(token, b"set")))
@@ -554,7 +556,7 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
         | (is_word & word(token, b"on") & word(state.previous, b"distinct"))));
     let join = is_word & !inline & in_words(token, &[
         b"join", b"left", b"right", b"inner", b"outer", b"full", b"cross", b"natural",
-    ]);
+    ]) & !(word(state.previous, b"match") & word(token, b"full"));
     let conflict = if is_word && state.insert && !inline && word(token, b"on") {
         let (_, next, _) = significant(rest, true);
         word(next, b"conflict")
@@ -563,7 +565,13 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     };
     let partition_clause = ddl_partition_clause(state, is_word, token, rest);
     let embedded_head = embedded_statement_head(state, inline, is_word, token, prepared_query, cte_query);
-    let after_set = embedded_head | partition_clause | conflict | (is_word & set_boundary(state, token));
+    let row_lock = if is_word && !inline && state.clause && word(token, b"for") {
+        let (_, next, _) = significant(rest, true);
+        in_words(next, &[b"update", b"share", b"no", b"key"])
+    } else {
+        false
+    };
+    let after_set = embedded_head | partition_clause | conflict | row_lock | (is_word & set_boundary(state, token));
     let logical = is_word & (!inline | (state.join_indent > 0)) & in_words(token, &[b"and", b"or"])
         & !word(state.previous, b"create") & (state.statement_style != 11)
         & !(state.between_bound & word(token, b"and"));
@@ -667,6 +675,9 @@ fn command_style(state: &LayoutState<'_>, flags: &Flags, is_word: bool, start: b
             return 16;
         }
         if start && !state.routine_body && word(token, b"declare") {
+            return 17;
+        }
+        if (start || routine_statement_start(state)) && state.routine_body && word(token, b"open") {
             return 17;
         }
         if word(token, b"schema") && word(state.previous, b"create") {
@@ -822,7 +833,7 @@ fn tight_spacing(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
                 b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not",
                 b"conflict", b"join", b"over", b"when", b"key", b"with", b"inherits", b"to",
                 b"range", b"list", b"hash", b"lateral", b"return", b"and", b"or", b"array", b"copy",
-                b"using", b"unique", b"include", b"only", b"materialized", b"enum", b"sets", b"rollup", b"cube",
+                b"using", b"unique", b"include", b"only", b"materialized", b"enum", b"sets", b"rollup", b"cube", b"between",
             ]))
 }
 
@@ -1084,7 +1095,7 @@ fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'
     }
     if token == b";" && state.groups.is_empty() {
         state.partition_bounds = false;
-    } else if flags.after_set && word(token, b"for") {
+    } else if flags.after_set && word(token, b"for") && table_ddl_style(state.statement_style) {
         state.partition_bounds = true;
         state.table = false;
     }
