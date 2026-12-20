@@ -1,0 +1,43 @@
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1796541329,
+        "narHash": "sha256-MUOpxIfAgUwK21CCfOOVW5fUuVQZp0NF0aIqd5iCPYA=",
+        "rev": "f13cc2263db2091fb4650f8029eb334455cbde33",
+        "revCount": 1137158,
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/DeterminateSystems/nixpkgs-weekly/0.1.1137158%2Brev-f13cc2263db2091fb4650f8029eb334455cbde33/01a2857a-5761-7d72-8b8e-f185afef7869/source.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/DeterminateSystems/nixpkgs-weekly/0.1.1137158%2Brev-f13cc2263db2091fb4650f8029eb334455cbde33/01a2857a-5761-7d72-8b8e-f185afef7869/source.tar.gz"
+      }
+    },
+    "rattle-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797533965,
+        "narHash": "sha256-vP0nbrTQ+sGUjBq2HPUCi1hbwbjXNOz4GeM5JCItBHo=",
+        "owner": "anthropics",
+        "repo": "rattle",
+        "rev": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+        "type": "github"
+      },
+      "original": {
+        "owner": "anthropics",
+        "repo": "rattle",
+        "rev": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs",
+        "rattle-src": "rattle-src"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

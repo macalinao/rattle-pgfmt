@@ -6,6 +6,22 @@ and targets x86-64 Linux.
 
 ## Build
 
+With Nix flakes enabled on x86-64 Linux, the flake pins Nixpkgs and Rattle
+and verifies the SHA-256 of the independently reproduced bootstrap compiler. The package builds the same
+`//:pgfmt` target, including the theorem and verdict actions.
+
+```sh
+nice -n 19 ionice -c3 nix build
+nice -n 19 ionice -c3 nix run . < query.sql
+nix develop
+```
+
+The development shell supplies Bazelisk, the pinned Rattle toolchain and
+the comparison dependencies. It exports `RATTLE_WORKSPACE` for Bazel's
+`--override_module=rattle="$RATTLE_WORKSPACE"` flag.
+
+### Build from source
+
 Use x86-64 Linux with AVX2, Bash, GNU tools, GCC, rustup, and Bazelisk 1.30 or
 another Bazelisk capable of selecting Bazel 9.3.1. Upstream estimates four to six
 hours and 32 GiB RAM for a source bootstrap on a 12-core host.

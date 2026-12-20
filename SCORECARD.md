@@ -71,7 +71,8 @@ no dollar delimiter. Seven alternating 1 MiB runs measured a median of
 A cold checked Bazel build with Bazel and external repositories already
 provisioned took 391.4 seconds and ran 59 actions. The following warm
 invocation took 15.6 seconds and ran one action. These timings exclude
-external downloads and compiler bootstrapping.
+external downloads and compiler bootstrapping. The pinned Nix build ran all 59 Bazel actions
+in 398.0 seconds after fetching its fixed dependencies.
 
 ## Readability trial
 
