@@ -62,5 +62,5 @@ independent scanner rejected have no independent token comparison.
 The sampled SELECT, CTE, subquery, INSERT, and UPDATE cases match. The
 corpus shows substantial gaps in broader layout parity, including ALTER TABLE,
 GROUPING SETS, richer keyword coverage, and formatting inside SQL and PL/pgSQL
-bodies. Runtime checks cover the observed inputs. The remaining renderer idempotence proof is
-described in the [README](README.md#verification-status).
+bodies. The [README](README.md#verification-status) describes the concrete token
+preservation and idempotence proofs.

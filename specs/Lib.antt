@@ -11,7 +11,18 @@ pub mod Projection
 pub from Rattle.pgfmt.specs.Projection use encoded_stream, fold, project, trivia
 
 pub mod Formatter
-pub from Rattle.pgfmt.specs.Formatter use publish
+pub from Rattle.pgfmt.specs.Formatter use publish, formatted, formatted-idempotent
 
 pub mod RenderBytes
 pub from Rattle.pgfmt.specs.RenderBytes use style_byte, style_bytes, spaces_for, padding, has_line_break
+
+pub mod Lookahead
+pub from Rattle.pgfmt.specs.Lookahead use first_token, rows, row_turn
+
+pub mod Words
+pub from Rattle.pgfmt.specs.Words use same_word, any_word, bytes_equal
+
+pub mod Layout
+pub from Rattle.pgfmt.specs.Layout use
+    State, Flags, initial, empty_flags, inline_group, pop_group, prepare, spacing, enter_group, follow_clauses, end_token, finish_state,
+    keywords, passthrough, Applied, step_layout, finish_output, render

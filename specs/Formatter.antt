@@ -2,12 +2,13 @@ from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Lemmas.Traits.CmpLists use nat_eq_is_eqb, same_if_list_eq
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.pgfmt.specs.Guard use guard, idempotent, keep
+from Rattle.pgfmt.specs.Layout use render
 from Rattle.pgfmt.specs.Projection use project
 from Rattle.pgfmt.specs.Tokens use encode
 from native.Bool use eqb, eqb-eq-true_iff
-from std.Bool use Bool, true, ◌&&◌
-from std.List use List
-from std.Path use sym, ◌≡◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, []
+from std.Path use refl, sym, ◌≡◌
 
 abbrev pub Bytes : Type 0
 Bytes = List ℕ
@@ -41,3 +42,28 @@ format_with-idempotent propose cap remove style source =
         sym (same_if_list_eq eqb draft (propose draft) same
           (λ x y comparison. (eqb-eq-true_iff x y).0 comparison)))
       source
+
+abbrev pub formatted : ℕ → Bool → ℕ → ℕ → ℕ → Bytes → Bytes
+formatted cap remove style spaces width =
+    format_with (render cap remove style spaces width) cap remove style
+
+pub formatted-idempotent :
+    (cap : ℕ) (remove : Bool) (style spaces width : ℕ) (source : Bytes)
+    → formatted cap remove style spaces width (formatted cap remove style spaces width source)
+        ≡ formatted cap remove style spaces width source
+formatted-idempotent cap remove style spaces width source =
+    format_with-idempotent (render cap remove style spaces width) cap remove style source
+
+pub short_circuit :
+    (original proposal before after repeated : Bytes)
+    → publish original proposal before after (cond (equal_bytes before after) repeated [])
+      ≡ publish original proposal before after repeated
+short_circuit original proposal before after repeated =
+    let observed = equal_bytes before after in
+    same observed
+  where
+    same : (ok : Bool) →
+      keep (ok && equal_bytes proposal (cond ok repeated [])) original proposal
+        ≡ keep (ok && equal_bytes proposal repeated) original proposal
+    same false = refl
+    same true = refl

@@ -84,24 +84,28 @@ conservative way to handle their line-sensitive input.
   strictly shortens the remaining slice for nonempty input.
 - [Lexer reassembly](src/lex.rt#L362) proves termination
   and byte-for-byte recovery of the input.
-- [Token signatures](src/layout.rt#L148) exactly encode
+- [Token signatures](src/layout.rt#L163) exactly encode
   the concrete lexer model's significant tokens. [Token framing](specs/Tokens.antt#L40)
   proves that equal signatures have identical kinds, spellings, and boundaries.
-- [Formatter contract](src/layout.rt#L395) proves that the
+- [Formatter contract](src/layout.rt#L669) proves that the
   returned SQL has the same ordered significant-token projection as the input.
   This projection ignores whitespace and includes exact comment bytes by
   default. It excludes comments under `--nocomment` and folds unquoted ASCII
   words when keyword case conversion is enabled. Literal bytes, quoted
   identifiers, numeric spellings, and operators retain their exact spelling.
 
-The [publication guard](src/layout.rt#L372) proves that
-changed output passed the token comparison and equalled its second proposed
-layout. The [idempotence theorem](specs/Formatter.antt#L32) is checked for this
-guard over the concrete token projection and a mathematical layout proposal. The concrete renderer has yet to be proved to
-refine a deterministic AnTT proposal end to end. The corpus checked
-idempotence on all 692 inputs. The independent PostgreSQL scanner verified
-preservation on all 684 inputs it could scan. See the [scorecard](SCORECARD.md)
-for comparative results and remaining layout gaps.
+The [renderer contract](src/layout.rt#L595) proves that
+the executable proposal implements the AnTT layout model. The
+[publication guard](src/layout.rt#L622) proves the exact
+acceptance decision, including the token comparison and second proposed
+layout. The [idempotence theorem](specs/Formatter.antt#L50) applies
+to that model. The public formatter contract proves that its bytes equal the
+model's output and that those bytes are a fixed point under the same options.
+Together those clauses give byte-for-byte idempotence for two concrete calls.
+
+The corpus checked idempotence on all 692 inputs. The independent PostgreSQL
+scanner verified preservation on all 684 inputs it could scan. See the
+[scorecard](SCORECARD.md) for comparative results and remaining layout gaps.
 
 The first checked binary was built while the local source bootstrap was
 running, using an [independently reproduced compiler] at the pinned Rattle

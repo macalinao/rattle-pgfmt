@@ -1,0 +1,314 @@
+from Prim.Native.Nat use ℕ, min, suc, zero, ◌+◌, ◌-◌, ◌<◌
+from Rattle.pgfmt.specs.Lexical use byte_at, lex_step
+from Rattle.pgfmt.specs.Lookahead use first_token, rows
+from Rattle.pgfmt.specs.RenderBytes use has_line_break, padding, spaces_for, style_bytes
+from Rattle.pgfmt.specs.Words use any_word, bytes_equal, same_word
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, length-eq-zero_iff, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub Group : Type 0
+Group = Bool × Bool × ℕ × Bool × Bool
+
+pub record State : Type 0 where
+  pub groups : List Group
+  pub depth : ℕ
+  pub column : ℕ
+  pub clause : Bool
+  pub list : Bool
+  pub after_clause : Bool
+  pub table : Bool
+  pub insert_target : Bool
+  pub insert : Bool
+  pub update : Bool
+  pub delete : Bool
+  pub join_prefix : Bool
+  pub case_depth : ℕ
+  pub previous : List ℕ
+  pub prior_kind : ℕ
+  pub gap : List ℕ
+  pub previous_string : Bool
+
+abbrev pub initial : State
+initial = record {
+    groups = []; depth = 0; column = 0; clause = false; list = false; after_clause = false;
+    table = false; insert_target = false; insert = false; update = false; delete = false;
+    join_prefix = false; case_depth = 0; previous = []; prior_kind = 0; gap = [];
+    previous_string = false;
+}
+
+abbrev pub last_group : List Group → Option Group
+last_group groups = get_elem? groups (length groups - 1)
+
+abbrev pub pop_group : State → Bool → State × Bool
+pop_group s close = cond close
+    (elim (last_group s.groups) [
+        none ↦ (s, false)
+      | some (_, separate, depth, clause, list) ↦
+          (record s { groups = take (length s.groups - 1) s.groups; depth = depth; clause = clause; list = list }, separate)
+    ]) (s, false)
+
+abbrev pub inline_group : List Group → Bool
+inline_group groups = elim (last_group groups) [ none ↦ false | some group ↦ not group.0 ]
+
+abbrev pub add_sat : ℕ → ℕ → ℕ → ℕ
+add_sat cap x y = min (x + y) cap
+
+abbrev pub is_comment : ℕ → Bool
+is_comment kind = eqb kind 3 || eqb kind 4
+
+abbrev empty : {A : Type 0} → List A → Bool
+empty xs = eqb (length xs) 0
+
+abbrev pub passthrough : ℕ → List ℕ → Bool
+passthrough kind token = eqb kind 5 || bytes_equal token (bytes ":") || (eqb kind 1 && same_word token (bytes "copy"))
+
+pub record Flags : Type 0 where
+  pub open_group : Bool
+  pub close_group : Bool
+  pub inline : Bool
+  pub closing_block : Bool
+  pub is_word : Bool
+  pub values : Bool
+  pub values_rows : Bool
+  pub delete_where : Bool
+  pub clause_head : Bool
+  pub clause_suffix : Bool
+  pub join : Bool
+  pub after_set : Bool
+  pub logical : Bool
+  pub case_end : Bool
+  pub case_else : Bool
+  pub terminator : Bool
+  pub from_subquery : Bool
+
+abbrev pub prepare : ℕ → Bool → State → ℕ → List ℕ → List ℕ → State × Flags
+prepare cap remove original kind token rest =
+    let open_group = bytes_equal token (bytes "(") in
+    let close_group = bytes_equal token (bytes ")") in
+    let popped = pop_group original close_group in
+    let s = popped.0 in
+    let inline = inline_group original.groups in
+    let is_word = eqb kind 1 in
+    let previous = s.previous in
+    let statement_start = empty previous || bytes_equal previous (bytes ";") in
+    let begin = statement_start && empty s.groups && is_word in
+    let insert = cond begin (same_word token (bytes "insert")) s.insert in
+    let update = cond begin (same_word token (bytes "update")) s.update in
+    let delete = cond begin (same_word token (bytes "delete")) s.delete in
+    let values = is_word && insert && not inline && same_word token (bytes "values") in
+    let values_rows = values && rows cap remove rest in
+    let delete_from = delete && is_word && same_word token (bytes "from") && same_word previous (bytes "delete") in
+    let delete_where = delete && is_word && not inline && same_word token (bytes "where") in
+    let update_clause = update && is_word && not inline && any_word token [ bytes "update", bytes "set" ] in
+    let clause_head = update_clause || values_rows ||
+      (is_word && not inline && not delete_from && not delete_where &&
+        any_word token [ bytes "select", bytes "from", bytes "where", bytes "having", bytes "group", bytes "order", bytes "returning" ]) in
+    let insert_target = cond (is_word && insert && same_word token (bytes "into")) true
+        (cond (is_word && any_word token [ bytes "select", bytes "values", bytes "default" ]) false s.insert_target) in
+    let by = is_word && same_word token (bytes "by") in
+    let clause_suffix = s.after_clause &&
+      ((by && any_word previous [ bytes "group", bytes "order" ]) ||
+        (is_word && any_word token [ bytes "distinct", bytes "all" ] && same_word previous (bytes "select"))) in
+    (record s { insert = insert; update = update; delete = delete; insert_target = insert_target },
+      record {
+        open_group = open_group; close_group = close_group; inline = inline; closing_block = popped.1;
+        is_word = is_word; values = values; values_rows = values_rows; delete_where = delete_where;
+        clause_head = clause_head; clause_suffix = clause_suffix;
+        join = is_word && not inline && any_word token [ bytes "join", bytes "left", bytes "right", bytes "inner", bytes "outer", bytes "full", bytes "cross", bytes "natural" ];
+        after_set = is_word && any_word token [ bytes "union", bytes "intersect", bytes "except", bytes "limit" ];
+        logical = is_word && not inline && any_word token [ bytes "and", bytes "or" ];
+        case_end = ltb 0 s.case_depth && is_word && same_word token (bytes "end");
+        case_else = ltb 0 s.case_depth && is_word && same_word token (bytes "else");
+        terminator = bytes_equal previous (bytes ";") && empty s.groups;
+        from_subquery = open_group && same_word previous (bytes "from");
+      })
+
+abbrev pub spacing : ℕ → ℕ → ℕ → State → Flags → ℕ → List ℕ → List ℕ × ℕ
+spacing cap spaces width s f kind token =
+    let previous = s.previous in
+    let comma_break = bytes_equal previous (bytes ",") && not f.inline && s.list in
+    let open_block = bytes_equal previous (bytes "(") && not f.inline in
+    let indent = cond (f.values && not f.values_rows) (add_sat cap s.depth 1)
+      (cond (f.clause_head || f.after_set || f.delete_where || f.closing_block)
+         s.depth (add_sat cap s.depth (cond s.clause 1 0))) in
+    let case_indent = s.case_depth - cond (f.case_end || f.case_else) 1 0 in
+    let break_line = f.closing_block || f.clause_head || f.values || f.delete_where || f.after_set ||
+      (f.join && not s.join_prefix) || f.logical || f.case_end || f.case_else || comma_break ||
+      open_block || f.terminator || (s.after_clause && not f.clause_suffix && not f.from_subquery) ||
+      (ltb 0 s.case_depth && any_word previous [ bytes "then", bytes "else" ]) ||
+      eqb s.prior_kind 4 || (is_comment kind && has_line_break s.gap) in
+    let at_op = cond (eqb (length token) 1) (byte_at token 0) 0 in
+    let tight = bytes_equal token (bytes ";") || bytes_equal token (bytes ",") || f.close_group ||
+      bytes_equal token (bytes "]") || bytes_equal token (bytes ".") || bytes_equal previous (bytes ".") ||
+      bytes_equal token (bytes "::") || bytes_equal previous (bytes "::") || bytes_equal token (bytes "[") ||
+      bytes_equal previous (bytes "[") || bytes_equal previous (bytes "(") ||
+      (f.open_group && not s.table && not s.insert_target && not (bytes_equal previous (bytes ",")) &&
+        not (any_word previous [ bytes "as", bytes "in", bytes "values", bytes "check", bytes "exists",
+          bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over" ])) ||
+      (eqb kind 6 && (eqb at_op 43 || eqb at_op 45) && eqb s.prior_kind 6) in
+    let wrap = ltb 0 width && not tight && ltb width (add_sat cap (add_sat cap s.column (length token)) 1) in
+    let count = spaces_for cap (add_sat cap indent case_indent) spaces in
+    cond (empty previous) ([], s.column)
+    (cond (s.previous_string && eqb kind 2) (s.gap, s.column)
+    (cond (break_line || wrap) (cond f.terminator (10 ∷ 10 ∷ padding count) (10 ∷ padding count), count)
+    (cond tight ([], s.column) ([ 32 ], add_sat cap s.column 1))))
+
+abbrev pub keywords : List (List ℕ)
+keywords = [
+    bytes "all", bytes "alter", bytes "and", bytes "any", bytes "as", bytes "asc", bytes "begin", bytes "between",
+    bytes "by", bytes "case", bytes "cast", bytes "check", bytes "collate", bytes "column", bytes "commit", bytes "conflict",
+    bytes "constraint", bytes "create", bytes "cross", bytes "default", bytes "delete", bytes "desc", bytes "distinct", bytes "do",
+    bytes "drop", bytes "else", bytes "end", bytes "except", bytes "exists", bytes "false", bytes "fetch", bytes "filter",
+    bytes "for", bytes "foreign", bytes "from", bytes "full", bytes "function", bytes "grant", bytes "group", bytes "having",
+    bytes "if", bytes "in", bytes "index", bytes "inner", bytes "insert", bytes "intersect", bytes "into", bytes "is",
+    bytes "join", bytes "key", bytes "language", bytes "lateral", bytes "left", bytes "like", bytes "limit", bytes "materialized",
+    bytes "natural", bytes "not", bytes "null", bytes "offset", bytes "on", bytes "or", bytes "order", bytes "outer",
+    bytes "over", bytes "partition", bytes "primary", bytes "procedure", bytes "recursive", bytes "references", bytes "replace", bytes "returning",
+    bytes "returns", bytes "revoke", bytes "right", bytes "rollback", bytes "select", bytes "set", bytes "table", bytes "then",
+    bytes "true", bytes "truncate", bytes "union", bytes "unique", bytes "update", bytes "using", bytes "values", bytes "view",
+    bytes "when", bytes "where", bytes "window", bytes "with"
+]
+
+abbrev pub enter_group : ℕ → Bool → State → Flags → List ℕ → State
+enter_group cap remove s f rest =
+    let next = first_token cap remove (length rest) rest in
+    let block = s.table || (eqb next.0 1 && any_word next.1 [ bytes "select", bytes "with" ]) in
+    let separate_close = s.table || (block && same_word s.previous (bytes "as")) in
+    cond f.open_group (record s {
+        groups = s.groups ++ [ (block, separate_close, s.depth, s.clause, s.list) ];
+        depth = cond block (add_sat cap s.depth (cond (s.clause && not f.from_subquery) 2 1)) s.depth;
+        clause = not block && s.clause;
+        list = cond block s.table s.list;
+        table = false; insert_target = false;
+    }) s
+
+abbrev pub follow_clauses : ℕ → State → Flags → List ℕ → State
+follow_clauses cap s f token =
+    let create_table = f.is_word && same_word token (bytes "table") &&
+      any_word s.previous [ bytes "create", bytes "temporary", bytes "unlogged" ] in
+    let case_depth = cond (f.is_word && same_word token (bytes "case")) (add_sat cap s.case_depth 1)
+      (cond f.case_end (s.case_depth - 1) s.case_depth) in
+    record s {
+        clause = f.clause_head || s.clause;
+        list = cond f.clause_head (not (any_word token [ bytes "where", bytes "having" ])) s.list;
+        table = create_table || s.table;
+        case_depth = case_depth;
+    }
+
+abbrev pub end_token : State → Flags → ℕ → List ℕ → State
+end_token s f kind token =
+    let reset = bytes_equal token (bytes ";") && empty s.groups in
+    record s {
+        clause = not reset && s.clause;
+        list = not reset && s.list;
+        table = not reset && s.table;
+        insert_target = not reset && s.insert_target;
+        case_depth = cond reset 0 s.case_depth;
+        previous_string = eqb kind 2 || (is_comment kind && s.previous_string);
+        after_clause = f.clause_head || f.clause_suffix;
+        join_prefix = f.join && not (same_word token (bytes "join"));
+        previous = token; prior_kind = kind; gap = [];
+    }
+
+abbrev pub finish_state :
+    ℕ → Bool → State → Flags → ℕ → List ℕ → List ℕ → ℕ → State
+finish_state cap remove s f kind token rest column =
+    let with_column = record s { column = add_sat cap column (length token) } in
+    end_token (follow_clauses cap (enter_group cap remove with_column f rest) f token) f kind token
+
+abbrev pub step_layout :
+    ℕ → Bool → ℕ → ℕ → ℕ → State → ℕ → List ℕ → List ℕ → Option (State × List ℕ)
+step_layout cap remove case spaces width state kind token rest =
+    cond (eqb kind 0) (some (record state { gap = token }, []))
+    (cond (remove && is_comment kind) (some (state, []))
+    (cond (passthrough kind token) none
+      (let prepared = prepare cap remove state kind token rest in
+       let rendered = spacing cap spaces width prepared.0 prepared.1 kind token in
+       let style = cond (prepared.1.is_word && any_word token keywords) case 0 in
+       some (finish_state cap remove prepared.0 prepared.1 kind token rest rendered.1,
+         rendered.0 ++ style_bytes style token))))
+
+abbrev pub finish_output : State → List ℕ → List ℕ
+finish_output state out = cond (empty out) out
+    (out ++ cond (bytes_equal state.previous (bytes ";")) [ 10, 10 ] [ 10 ])
+
+unfoldable pub render_from :
+    ℕ → Bool → ℕ → ℕ → ℕ → ℕ → State → List ℕ → List ℕ → List ℕ
+render_from _ _ _ _ _ zero state out _ = finish_output state out
+render_from _ _ _ _ _ (suc _) state out [] = finish_output state out
+render_from cap remove case spaces width (suc fuel) state out (b ∷ bs) =
+    let next = lex_step (b ∷ bs) cap in
+    elim (step_layout cap remove case spaces width state next.0 next.1 next.2) [
+        none ↦ []
+      | some (updated, fragment) ↦
+           render_from cap remove case spaces width fuel updated (out ++ fragment) next.2
+    ]
+
+abbrev pub render : ℕ → Bool → ℕ → ℕ → ℕ → List ℕ → List ℕ
+render cap remove case spaces width source =
+    render_from cap remove case spaces width (length source) initial [] source
+
+abbrev pub empty_flags : Flags
+empty_flags = record {
+    open_group = false; close_group = false; inline = false; closing_block = false;
+    is_word = false; values = false; values_rows = false; delete_where = false;
+    clause_head = false; clause_suffix = false; join = false; after_set = false;
+    logical = false; case_end = false; case_else = false; terminator = false; from_subquery = false;
+}
+
+pub render-done :
+    (cap : ℕ) (remove : Bool) (case spaces width fuel : ℕ) (s : State) (out source : List ℕ)
+    → length source ≡ 0 → render_from cap remove case spaces width fuel s out source ≡ finish_output s out
+unfolding render_from
+render-done _ _ _ _ _ zero _ _ _ _ = refl
+render-done _ _ _ _ _ (suc _) _ _ source empty =
+    rw ((length-eq-zero_iff source).0 empty) refl
+
+abbrev pub render_continue :
+    ℕ → Bool → ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ → Option (State × List ℕ) → List ℕ
+render_continue cap remove case spaces width fuel out rest result =
+    elim result [
+        none ↦ []
+      | some (updated, fragment) ↦ render_from cap remove case spaces width fuel updated (out ++ fragment) rest
+    ]
+
+pub render-step :
+    (cap : ℕ) (remove : Bool) (case spaces width fuel : ℕ) (state : State) (out source : List ℕ)
+    → 0 < fuel → 0 < length source
+    → let next = lex_step source cap in
+      render_from cap remove case spaces width fuel state out source ≡
+        render_continue cap remove case spaces width (fuel - 1) out next.2
+          (step_layout cap remove case spaces width state next.0 next.1 next.2)
+unfolding render_from
+render-step _ _ _ _ _ zero _ _ _ f _ = absurd (omega f)
+render-step _ _ _ _ _ (suc _) _ _ [] _ s = absurd (omega s)
+render-step _ _ _ _ _ (suc fuel) _ _ (_ ∷ _) _ _ =
+    let previous : suc fuel - 1 ≡ fuel = omega in rw previous refl
+
+abbrev pub Applied :
+    Option (State × List ℕ) → Bool → State → List ℕ → List ℕ → Type 0
+Applied none result _ _ _ = result ≡ false
+Applied (some (updated, fragment)) result next before after =
+    (result ≡ true) × (next ≡ updated) × (after ≡ before ++ fragment)
+
+pub applied-continue :
+    (cap : ℕ) (remove : Bool) (case spaces width fuel : ℕ) (old rest : List ℕ)
+    (decision : Option (State × List ℕ)) (next : State) (out : List ℕ)
+    → Applied decision true next old out
+    → render_continue cap remove case spaces width fuel old rest decision
+        ≡ render_from cap remove case spaces width fuel next out rest
+applied-continue _ _ _ _ _ _ _ _ none _ _ impossible = absurd (grind only (impossible))
+applied-continue _ _ _ _ _ _ _ _ (some _) _ _ applied = rw (applied.1, applied.2) refl
+
+pub applied-abort :
+    (cap : ℕ) (remove : Bool) (case spaces width fuel : ℕ) (old rest : List ℕ)
+    (decision : Option (State × List ℕ)) (next : State) (out : List ℕ)
+    → Applied decision false next old out
+    → render_continue cap remove case spaces width fuel old rest decision ≡ []
+applied-abort _ _ _ _ _ _ _ _ none _ _ _ = refl
+applied-abort _ _ _ _ _ _ _ _ (some _) _ _ impossible = absurd (grind only (impossible.0))

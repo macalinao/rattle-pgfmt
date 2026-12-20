@@ -1,0 +1,88 @@
+from Prim.Native.Nat use ℕ, min, suc, ◌+◌, zero, ◌-◌, ◌<◌
+from Rattle.pgfmt.specs.Lexical use lex_step
+from Rattle.pgfmt.specs.Projection use trivia
+from Rattle.pgfmt.specs.Words use bytes_equal
+from native.Bool use eqb
+from native.List use length, length-eq-zero_iff
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub Looking : Type 0
+Looking = ℕ × List ℕ × List ℕ
+
+unfoldable pub first_token : ℕ → Bool → ℕ → List ℕ → Looking
+first_token _ _ zero _ = (0, [], [])
+first_token _ _ (suc _) [] = (0, [], [])
+first_token cap remove (suc fuel) (c ∷ cs) =
+    let next = lex_step (c ∷ cs) cap in
+    cond (trivia remove next.0) (first_token cap remove fuel next.2) next
+
+pub first-token-empty :
+    (cap : ℕ) (remove : Bool) (fuel : ℕ)
+    → first_token cap remove fuel [] ≡ (0, [], [])
+unfolding first_token
+first-token-empty _ _ zero = refl
+first-token-empty _ _ (suc _) = refl
+
+pub first-token-step :
+    (cap : ℕ) (remove : Bool) (fuel : ℕ) (source : List ℕ)
+    → 0 < fuel → 0 < length source
+    → let next = lex_step source cap in
+      first_token cap remove fuel source ≡
+        cond (trivia remove next.0) (first_token cap remove (fuel - 1) next.2) next
+unfolding first_token
+first-token-step _ _ zero _ positive _ = absurd (omega positive)
+first-token-step _ _ (suc _) [] _ nonempty = absurd (omega nonempty)
+first-token-step _ _ (suc fuel) (_ ∷ _) _ _ =
+    let previous : suc fuel - 1 ≡ fuel = omega in rw previous refl
+
+pub first-token-done :
+    (cap : ℕ) (remove : Bool) (fuel : ℕ) (source : List ℕ)
+    → length source ≡ 0 → first_token cap remove fuel source ≡ (0, [], [])
+first-token-done cap remove fuel source empty =
+    rw ((length-eq-zero_iff source).0 empty) (first-token-empty cap remove fuel)
+
+
+abbrev pub row_turn : ℕ → ℕ → List ℕ → ℕ × Bool
+row_turn cap depth spelling =
+    cond (bytes_equal spelling [ 40 ]) (min (depth + 1) cap, false)
+      (cond (bytes_equal spelling [ 41 ]) (depth - 1, eqb (depth - 1) 0) (depth, false))
+
+unfoldable pub rows_tail : ℕ → Bool → ℕ → ℕ → List ℕ → Bool
+rows_tail _ _ zero _ _ = false
+rows_tail _ _ (suc _) _ [] = false
+rows_tail cap remove (suc fuel) depth (b ∷ bs) =
+    let next = first_token cap remove (length (b ∷ bs)) (b ∷ bs) in
+    let turn = row_turn cap depth next.1 in
+    cond turn.1
+      (bytes_equal (first_token cap remove (length next.2) next.2).1 [ 44 ])
+      (rows_tail cap remove fuel turn.0 next.2)
+
+abbrev pub rows : ℕ → Bool → List ℕ → Bool
+rows cap remove source =
+    let next = first_token cap remove (length source) source in
+    cond (bytes_equal next.1 [ 40 ]) (rows_tail cap remove (length next.2) 1 next.2) false
+
+pub rows-tail-done :
+    (cap : ℕ) (remove : Bool) (fuel depth : ℕ) (source : List ℕ)
+    → length source ≡ 0 → rows_tail cap remove fuel depth source ≡ false
+unfolding rows_tail
+rows-tail-done cap remove zero depth source _ = refl
+rows-tail-done cap remove (suc _) depth source empty =
+    rw ((length-eq-zero_iff source).0 empty) refl
+
+pub rows-tail-step :
+    (cap : ℕ) (remove : Bool) (fuel depth : ℕ) (source : List ℕ)
+    → 0 < fuel → 0 < length source
+    → let next = first_token cap remove (length source) source in
+      let turn = row_turn cap depth next.1 in
+      rows_tail cap remove fuel depth source ≡
+        cond turn.1
+          (bytes_equal (first_token cap remove (length next.2) next.2).1 [ 44 ])
+          (rows_tail cap remove (fuel - 1) turn.0 next.2)
+unfolding rows_tail
+rows-tail-step _ _ zero _ _ positive _ = absurd (omega positive)
+rows-tail-step _ _ (suc _) _ [] _ nonempty = absurd (omega nonempty)
+rows-tail-step _ _ (suc fuel) _ (_ ∷ _) _ _ =
+    let previous : suc fuel - 1 ≡ fuel = omega in rw previous refl

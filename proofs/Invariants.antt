@@ -3,10 +3,14 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.given use
     layout-candidate-given, layout-emit-given, layout-line_break-given, layout-newline-given,
-    layout-multiple_rows-given, layout-signature-given,
+    layout-in_words-given, layout-multiple_rows-given, layout-signature-given,
     layout-significant-given, layout-write_token-given, lex-append-given, lex-comment-given, lex-dollar_quoted-given,
     lex-operator_len-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
 
+from std.List use map
+from Rattle.pgfmt.specs.Words use any_word
+from Rattle.pgfmt.specs.Layout use render, render_from
+from Rattle.pgfmt.specs.Lookahead use first_token, rows, rows_tail
 from Rattle.pgfmt.specs.Lexical use comment_end, dollar_end, op_end, prefix_end, quote_end
 from Rattle.pgfmt.specs.Projection use encoded_stream
 from Rattle.pgfmt.specs.RenderBytes use has_line_break, padding, style_bytes
@@ -34,8 +38,12 @@ lex-reassemble = record {
 
 abbrev pub layout-significant {𝓁} : layout-significant-given {𝓁, _}
 layout-significant = record {
-  loop-source = λ now. length now.source.now ≤ length now.args.source.now;
-  loop-source-measure = λ now. length now.source;
+  look = λ now.
+    (length now.source.now ≤ now.fuel)
+    × (now.fuel ≤ length now.args.source.now)
+    × (first_token (2 ^ usize_bits - 1) now.remove_comments now.fuel now.source.now
+        ≡ first_token (2 ^ usize_bits - 1) now.remove_comments (length now.args.source.now) now.args.source.now);
+  look-measure = λ now. now.fuel;
 }
 
 abbrev pub layout-signature {𝓁} : layout-signature-given {𝓁, _}
@@ -50,14 +58,22 @@ layout-signature = record {
 
 abbrev pub layout-multiple_rows {𝓁} : layout-multiple_rows-given {𝓁, _}
 layout-multiple_rows = record {
-  loop-source = λ _. ⊤;
-  loop-source-measure = λ now. length now.source;
+  row_scan = λ now.
+    (length now.source.now ≤ now.fuel)
+    × (rows_tail (2 ^ usize_bits - 1) now.remove_comments now.fuel now.depth now.source.now
+        ≡ rows (2 ^ usize_bits - 1) now.remove_comments now.args.source.now);
+  row_scan-measure = λ now. now.fuel;
 }
 
 abbrev pub layout-candidate {𝓁} : layout-candidate-given {𝓁, _}
 layout-candidate = record {
-  loop-source = λ _. ⊤;
-  loop-source-measure = λ now. length now.source;
+  render = λ now.
+    (length now.source.now ≤ now.fuel)
+    × (render_from (2 ^ usize_bits - 1) now.options.now.remove_comments now.options.now.case
+         now.options.now.spaces now.options.now.width now.fuel now.state now.out now.source.now
+       ≡ render (2 ^ usize_bits - 1) now.options.now.remove_comments now.options.now.case
+         now.options.now.spaces now.options.now.width now.args.source.now);
+  render-measure = λ now. now.fuel;
 }
 
 abbrev pub layout-write_token {𝓁} : layout-write_token-given {𝓁, _}
@@ -120,4 +136,11 @@ layout-newline = record {
 abbrev pub layout-line_break {𝓁} : layout-line_break-given {𝓁, _}
 layout-line_break = record {
   loop-byte = λ now. has_line_break now.byte-iterator ≡ has_line_break now.args.bytes.now;
+}
+
+abbrev pub layout-in_words {𝓁} : layout-in_words-given {𝓁, _}
+layout-in_words = record {
+  loop-spelling = λ now.
+    any_word now.bytes.now (map (λ x. x.now) now.spelling-iterator)
+      ≡ any_word now.args.bytes.now (map (λ x. x.now) now.args.spellings.now);
 }

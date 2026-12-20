@@ -1,5 +1,7 @@
 use crate::lex::{self, append};
 
+ghost { from std.List use map };
+
 #[derive(Drop)]
 pub struct Options {
     pub spaces: usize,
@@ -9,12 +11,16 @@ pub struct Options {
 }
 
 #[total]
-fn word(bytes: &[u8], spelling: &[u8]) -> bool {
+fn word(bytes: &[u8], spelling: &[u8]) -> bool
+    ensures { result ≡ specs.same_word bytes.now spelling.now }
+{
     bytes.eq_ignore_ascii_case(spelling)
 }
 
 #[total]
-fn in_words(bytes: &[u8], spellings: &[&[u8]]) -> bool {
+fn in_words(bytes: &[u8], spellings: &[&[u8]]) -> bool
+    ensures { result ≡ specs.any_word bytes.now (map (λ x. x.now) spellings.now) }
+{
     for spelling in spellings {
         if word(bytes, *spelling) {
             return true;
@@ -24,7 +30,9 @@ fn in_words(bytes: &[u8], spellings: &[&[u8]]) -> bool {
 }
 
 #[total]
-fn keyword(bytes: &[u8]) -> bool {
+fn keyword(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.any_word bytes.now specs.keywords }
+{
     in_words(bytes, &[
         b"all", b"alter", b"and", b"any", b"as", b"asc", b"begin", b"between", b"by",
         b"case", b"cast", b"check", b"collate", b"column", b"commit", b"conflict",
@@ -62,7 +70,8 @@ fn style_byte(case: u8, byte: u8) -> u8
 
 #[total]
 fn emit(out: &mut Vec<u8>, bytes: &[u8], case: u8)
-    ensures { out.new ≡ out.old ++ specs.style_bytes case bytes.now }
+    ensures {
+        out.new ≡ out.old ++ specs.style_bytes case bytes.now }
 {
     for &byte in bytes {
         out.push(style_byte(case, byte));
@@ -98,14 +107,20 @@ fn line_break(bytes: &[u8]) -> bool
 
 #[total]
 fn significant(mut source: &[u8], remove_comments: bool) -> (u8, &[u8], &[u8])
+    ensures model {
+        (result.0, result.1.now, result.2.now)
+          ≡ specs.first_token (2 ^ usize_bits - 1) remove_comments (length source.now) source.now
+    }
     ensures progress { 0 < length source.now → length result.2.now < length source.now }
 {
-    while !source.is_empty() {
+    let mut fuel = source.len();
+    'look: while fuel != 0 && !source.is_empty() {
         let (kind, token, rest) = lex::next(source);
-        if kind != lex::SPACE && !(remove_comments && comment(kind)) {
+        if !trivia(kind, remove_comments) {
             return (kind, token, rest);
         }
         source = rest;
+        fuel -= 1;
     }
     (lex::SPACE, b"", b"")
 }
@@ -162,201 +177,414 @@ pub fn signature(mut source: &[u8], remove_comments: bool, case: u8) -> Vec<u8>
 }
 
 #[total]
-fn multiple_rows(mut source: &[u8], remove_comments: bool) -> bool {
+fn row_turn(depth: usize, token: &[u8]) -> (usize, bool)
+    ensures { result ≡ specs.row_turn (2 ^ usize_bits - 1) depth token.now }
+{
+    if token == b"(" {
+        return (depth.saturating_add(1), false);
+    }
+    if token == b")" {
+        let next = depth.saturating_sub(1);
+        return (next, next == 0);
+    }
+    (depth, false)
+}
+
+#[total]
+fn multiple_rows(mut source: &[u8], remove_comments: bool) -> bool
+    ensures { result ≡ specs.rows (2 ^ usize_bits - 1) remove_comments source.now }
+{
     let (_, first, rest) = significant(source, remove_comments);
     if first != b"(" {
         return false;
     }
     let mut depth: usize = 1;
     source = rest;
-    while !source.is_empty() {
+    let mut fuel = rest.len();
+    'row_scan: while fuel != 0 && !source.is_empty() {
         let (_, token, rest) = significant(source, remove_comments);
-        if token == b"(" {
-            depth = depth.saturating_add(1);
-        } else if token == b")" {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                let (_, next, _) = significant(rest, remove_comments);
-                return next == b",";
-            }
+        let (new_depth, finished) = row_turn(depth, token);
+        if finished {
+            let (_, next, _) = significant(rest, remove_comments);
+            return next == b",";
         }
+        depth = new_depth;
         source = rest;
+        fuel -= 1;
+    }
+    false
+}
+
+use std::marker::Model;
+
+#[derive(Drop)]
+#[total]
+struct LayoutState<'a> {
+    groups: Vec<(bool, bool, usize, bool, bool)>,
+    depth: usize,
+    column: usize,
+    clause: bool,
+    list: bool,
+    after_clause: bool,
+    table: bool,
+    insert_target: bool,
+    insert: bool,
+    update: bool,
+    delete: bool,
+    join_prefix: bool,
+    case_depth: usize,
+    previous: &'a [u8],
+    prior_kind: u8,
+    gap: &'a [u8],
+    previous_string: bool,
+}
+
+impl<'a> Model for LayoutState<'a> {
+    ghost Value = { specs.State };
+    ghost LayoutState = {
+        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix case_depth previous prior_kind gap previous_string. record {
+        groups = groups;
+        depth = depth;
+        column = column;
+        clause = clause;
+        list = list;
+        after_clause = after_clause;
+        table = table;
+        insert_target = insert_target;
+        insert = insert;
+        update = update;
+        delete = delete;
+        join_prefix = join_prefix;
+        case_depth = case_depth;
+        previous = previous.now;
+        prior_kind = prior_kind;
+        gap = gap.now;
+        previous_string = previous_string;
+    } };
+    ghost any = { specs.initial };
+}
+
+#[derive(Drop)]
+#[total]
+struct Flags {
+    open_group: bool,
+    close_group: bool,
+    inline: bool,
+    closing_block: bool,
+    is_word: bool,
+    values: bool,
+    values_rows: bool,
+    delete_where: bool,
+    clause_head: bool,
+    clause_suffix: bool,
+    join: bool,
+    after_set: bool,
+    logical: bool,
+    case_end: bool,
+    case_else: bool,
+    terminator: bool,
+    from_subquery: bool,
+}
+
+impl Model for Flags {
+    ghost Value = { specs.Flags };
+    ghost Flags = {
+        λ open_group close_group inline closing_block is_word values values_rows delete_where clause_head clause_suffix join after_set logical case_end case_else terminator from_subquery. record {
+        open_group = open_group;
+        close_group = close_group;
+        inline = inline;
+        closing_block = closing_block;
+        is_word = is_word;
+        values = values;
+        values_rows = values_rows;
+        delete_where = delete_where;
+        clause_head = clause_head;
+        clause_suffix = clause_suffix;
+        join = join;
+        after_set = after_set;
+        logical = logical;
+        case_end = case_end;
+        case_else = case_else;
+        terminator = terminator;
+        from_subquery = from_subquery;
+    } };
+    ghost any = { specs.empty_flags };
+}
+
+#[total]
+fn initial_state<'a>() -> LayoutState<'a>
+    ensures { result ≡ specs.initial }
+{
+    LayoutState {
+        groups: Vec::new(),
+        depth: 0,
+        column: 0,
+        clause: false,
+        list: false,
+        after_clause: false,
+        table: false,
+        insert_target: false,
+        insert: false,
+        update: false,
+        delete: false,
+        join_prefix: false,
+        case_depth: 0,
+        previous: b"",
+        prior_kind: 0,
+        gap: b"",
+        previous_string: false,
+    }
+}
+
+#[total]
+fn inline_group(state: &LayoutState<'_>) -> bool
+    ensures { result ≡ specs.inline_group state.now.groups }
+{
+    match state.groups.last() {
+        Some(group) => !group.0,
+        None => false,
+    }
+}
+
+#[total]
+fn close_group(state: &mut LayoutState<'_>, close: bool) -> bool
+    ensures { (state.new, result) ≡ specs.pop_group state.old close }
+{
+    if close {
+        if let Some((_, separate, depth, clause, list)) = state.groups.pop() {
+            state.depth = depth;
+            state.clause = clause;
+            state.list = list;
+            return separate;
+        }
     }
     false
 }
 
 #[total]
-fn candidate(mut source: &[u8], options: &Options) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut groups: Vec<(bool, bool, usize, bool, bool)> = Vec::new();
-    let mut depth: usize = 0;
-    let mut column: usize = 0;
-    let mut clause = false;
-    let mut list = false;
-    let mut after_clause = false;
-    let mut table = false;
-    let mut insert_target = false;
-    let mut insert = false;
-    let mut update = false;
-    let mut delete = false;
-    let mut join_prefix = false;
-    let mut case_depth: usize = 0;
-    let mut previous: &[u8] = b"";
-    let mut prior_kind = lex::SPACE;
-    let mut gap: &[u8] = b"";
-    let mut previous_string = false;
-    while !source.is_empty() {
-        let (kind, token, rest) = lex::next(source);
-        source = rest;
-        if kind == lex::SPACE {
-            gap = token;
-            continue;
-        }
-        if options.remove_comments && comment(kind) {
-            continue;
-        }
-        // psql commands and COPY data use line semantics outside the SQL lexer.
-        if kind == lex::META || token == b":" || (kind == lex::WORD && word(token, b"copy")) {
-            return Vec::new();
-        }
-        let is_word = kind == lex::WORD;
-        let open = token == b"(";
-        let close = token == b")";
-        let inline = match groups.last() {
-            Some(group) => !group.0,
-            None => false,
-        };
-        let mut closing_block = false;
-        if close {
-            if let Some((_, separate_close, outer_depth, outer_clause, outer_list)) = groups.pop() {
-                closing_block = separate_close;
-                depth = outer_depth;
-                clause = outer_clause;
-                list = outer_list;
-            }
-        }
-        let statement_start = previous.is_empty() || previous == b";";
-        if statement_start && groups.is_empty() && is_word {
-            insert = word(token, b"insert");
-            update = word(token, b"update");
-            delete = word(token, b"delete");
-        }
-        let values = is_word && insert && !inline && word(token, b"values");
-        let values_rows = values && multiple_rows(rest, options.remove_comments);
-        let delete_from = delete && is_word && word(token, b"from") && word(previous, b"delete");
-        let delete_where = delete && is_word && !inline && word(token, b"where");
-        let update_clause = update && is_word && !inline
-            && (word(token, b"update") || word(token, b"set"));
-        let clause_head = update_clause || values_rows || (is_word && !inline
-            && !delete_from && !delete_where && in_words(token, &[
-                b"select", b"from", b"where", b"having", b"group", b"order", b"returning",
-            ]));
-        if is_word && insert && word(token, b"into") {
-            insert_target = true;
-        } else if is_word && in_words(token, &[b"select", b"values", b"default"]) {
-            insert_target = false;
-        }
-        let by = is_word && word(token, b"by");
-        let clause_suffix = after_clause && ((by && in_words(previous, &[b"group", b"order"]))
-            || (is_word && in_words(token, &[b"distinct", b"all"]) && word(previous, b"select")));
-        let join = is_word && !inline && in_words(token, &[
-            b"join", b"left", b"right", b"inner", b"outer", b"full", b"cross", b"natural",
-        ]);
-        let after_set = is_word && in_words(token, &[b"union", b"intersect", b"except", b"limit"]);
-        let logical = is_word && !inline && in_words(token, &[b"and", b"or"]);
-        let then_or_else = is_word && in_words(token, &[b"then", b"else"]);
-        let case_end = case_depth > 0 && is_word && word(token, b"end");
-        let case_else = case_depth > 0 && is_word && word(token, b"else");
-        let comma_break = previous == b"," && !inline && list;
-        let open_block = previous == b"(" && !inline;
-        let semicolon = previous == b";" && groups.is_empty();
-        let indent = if values && !values_rows {
-            depth.saturating_add(1)
-        } else if clause_head || after_set || delete_where || closing_block {
-            depth
-        } else {
-            depth.saturating_add(if clause { 1 } else { 0 })
-        };
-        let case_indent = case_depth.saturating_sub(if case_end || case_else { 1 } else { 0 });
-        let from_subquery = open && word(previous, b"from");
-        let break_line = closing_block || clause_head || values || delete_where || after_set || (join && !join_prefix)
-            || logical || case_end || case_else || comma_break || open_block || semicolon
-            || (after_clause && !clause_suffix && !from_subquery)
-            || (case_depth > 0 && in_words(previous, &[b"then", b"else"]))
-            || prior_kind == lex::LINE_COMMENT
-            || (comment(kind) && line_break(gap));
-        let tight = token == b";" || token == b"," || close || token == b"]"
-            || token == b"." || previous == b"." || token == b"::" || previous == b"::"
-            || token == b"[" || previous == b"[" || previous == b"("
-            || (open && !table && !insert_target && previous != b","
-                && !in_words(previous, &[b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not", b"conflict", b"join", b"over"]))
-            || (kind == lex::OP && matches!(at_operator(token), b'+' | b'-') && prior_kind == lex::OP);
-        let wrap = options.width > 0 && !tight
-            && column.saturating_add(token.len()).saturating_add(1) > options.width;
-        if !previous.is_empty() {
-            if previous_string && kind == lex::STRING {
-                // PostgreSQL interprets newline-separated string continuations specially.
-                append(&mut out, gap);
-            } else if break_line || wrap {
-                if semicolon {
-                    out.push(b'\n');
-                }
-                column = newline(&mut out, indent.saturating_add(case_indent), options.spaces);
-            } else if !tight {
-                out.push(b' ');
-                column = column.saturating_add(1);
-            }
-        }
-        emit(&mut out, token, if is_word && keyword(token) { options.case } else { 0 });
-        column = column.saturating_add(token.len());
-
-        if open {
-            let (next_kind, next, _) = significant(rest, options.remove_comments);
-            let block = table || (next_kind == lex::WORD && in_words(next, &[b"select", b"with"]));
-            let separate_close = table || (block && word(previous, b"as"));
-            groups.push((block, separate_close, depth, clause, list));
-            if block {
-                let outer_body = clause && !from_subquery;
-                depth = depth.saturating_add(if outer_body { 2 } else { 1 });
-                clause = false;
-                list = table;
-            }
-            table = false;
-            insert_target = false;
-        }
-        if clause_head {
-            clause = true;
-            list = !in_words(token, &[b"where", b"having"]);
-        }
-        if is_word && word(token, b"table") && in_words(previous, &[b"create", b"temporary", b"unlogged"]) {
-            table = true;
-        }
-        if is_word && word(token, b"case") {
-            case_depth = case_depth.saturating_add(1);
-        } else if case_end {
-            case_depth = case_depth.saturating_sub(1);
-        }
-        if token == b";" && groups.is_empty() {
-            clause = false;
-            list = false;
-            table = false;
-            insert_target = false;
-            case_depth = 0;
-        }
-        if kind == lex::STRING {
-            previous_string = true;
-        } else if !comment(kind) {
-            previous_string = false;
-        }
-        after_clause = clause_head || clause_suffix;
-        join_prefix = join && !word(token, b"join");
-        previous = token;
-        prior_kind = kind;
-        gap = b"";
+fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], remove_comments: bool) -> Flags
+    ensures { (state.new, result) ≡ specs.prepare (2 ^ usize_bits - 1) remove_comments state.old kind token.now rest.now }
+{
+    let is_word = kind == lex::WORD;
+    let open = token == b"(";
+    let close = token == b")";
+    let inline = inline_group(state);
+    let closing_block = close_group(state, close);
+    let statement_start = state.previous.is_empty() | (state.previous == b";");
+    if statement_start && state.groups.is_empty() && is_word {
+        state.insert = word(token, b"insert");
+        state.update = word(token, b"update");
+        state.delete = word(token, b"delete");
     }
+    let values = is_word & state.insert & !inline & word(token, b"values");
+    let values_rows = values && multiple_rows(rest, remove_comments);
+    let delete_from = state.delete & is_word & word(token, b"from") & word(state.previous, b"delete");
+    let delete_where = state.delete & is_word & !inline & word(token, b"where");
+    let update_clause = state.update & is_word & !inline & (word(token, b"update") | word(token, b"set"));
+    let clause_head = update_clause | values_rows | (is_word & !inline
+        & !delete_from & !delete_where & in_words(token, &[
+            b"select", b"from", b"where", b"having", b"group", b"order", b"returning",
+        ]));
+    if is_word & state.insert & word(token, b"into") {
+        state.insert_target = true;
+    } else if is_word & in_words(token, &[b"select", b"values", b"default"]) {
+        state.insert_target = false;
+    }
+    let by = is_word & word(token, b"by");
+    let clause_suffix = state.after_clause & ((by & in_words(state.previous, &[b"group", b"order"]))
+        | (is_word & in_words(token, &[b"distinct", b"all"]) & word(state.previous, b"select")));
+    let join = is_word & !inline & in_words(token, &[
+        b"join", b"left", b"right", b"inner", b"outer", b"full", b"cross", b"natural",
+    ]);
+    let after_set = is_word & in_words(token, &[b"union", b"intersect", b"except", b"limit"]);
+    let logical = is_word & !inline & in_words(token, &[b"and", b"or"]);
+    let case_end = (state.case_depth > 0) & is_word & word(token, b"end");
+    let case_else = (state.case_depth > 0) & is_word & word(token, b"else");
+    Flags {
+        open_group: open, close_group: close, inline, closing_block, is_word, values, values_rows,
+        delete_where, clause_head, clause_suffix, join, after_set, logical, case_end, case_else,
+        terminator: (state.previous == b";") & state.groups.is_empty(),
+        from_subquery: open & word(state.previous, b"from"),
+    }
+}
+
+#[total]
+fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kind: u8, token: &[u8], options: &Options) -> usize
+    ensures {
+        out.new ≡ out.old ++ (specs.spacing (2 ^ usize_bits - 1) options.now.spaces options.now.width
+        state.now flags.now kind token.now).0 }
+    ensures column {
+        result ≡ (specs.spacing (2 ^ usize_bits - 1) options.now.spaces options.now.width
+        state.now flags.now kind token.now).1 }
+{
+    let mut column = state.column;
+    let comma_break = (state.previous == b",") & !flags.inline & state.list;
+    let open_block = (state.previous == b"(") & !flags.inline;
+    let indent = if flags.values & !flags.values_rows {
+        state.depth.saturating_add(1)
+    } else if flags.clause_head | flags.after_set | flags.delete_where | flags.closing_block {
+        state.depth
+    } else {
+        state.depth.saturating_add(if state.clause { 1 } else { 0 })
+    };
+    let case_indent = state.case_depth.saturating_sub(if flags.case_end | flags.case_else { 1 } else { 0 });
+    let break_line = flags.closing_block | flags.clause_head | flags.values | flags.delete_where
+        | flags.after_set | (flags.join & !state.join_prefix) | flags.logical | flags.case_end
+        | flags.case_else | comma_break | open_block | flags.terminator
+        | (state.after_clause & !flags.clause_suffix & !flags.from_subquery)
+        | ((state.case_depth > 0) & in_words(state.previous, &[b"then", b"else"]))
+        | (state.prior_kind == lex::LINE_COMMENT)
+        | (comment(kind) & line_break(state.gap));
+    let tight = (token == b";") | (token == b",") | flags.close_group | (token == b"]")
+        | (token == b".") | (state.previous == b".") | (token == b"::") | (state.previous == b"::")
+        | (token == b"[") | (state.previous == b"[") | (state.previous == b"(")
+        | (flags.open_group & !state.table & !state.insert_target & (state.previous != b",")
+            & !in_words(state.previous, &[b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not", b"conflict", b"join", b"over"]))
+        | ((kind == lex::OP) & matches!(at_operator(token), b'+' | b'-') & (state.prior_kind == lex::OP));
+    let wrap = (options.width > 0) & !tight
+        & (column.saturating_add(token.len()).saturating_add(1) > options.width);
+    if !state.previous.is_empty() {
+        if state.previous_string && kind == lex::STRING {
+            // PostgreSQL interprets newline-separated string continuations specially.
+            append(out, state.gap);
+        } else if break_line || wrap {
+            if flags.terminator {
+                out.push(b'\n');
+            }
+            column = newline(out, indent.saturating_add(case_indent), options.spaces);
+        } else if !tight {
+            out.push(b' ');
+            column = column.saturating_add(1);
+        }
+    }
+    column
+}
+
+#[total]
+fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, rest: &[u8], remove_comments: bool)
+    ensures { state.new ≡ specs.enter_group (2 ^ usize_bits - 1) remove_comments state.old flags.now rest.now }
+{
+    if flags.open_group {
+        let (next_kind, next, _) = significant(rest, remove_comments);
+        let block = state.table || (next_kind == lex::WORD && in_words(next, &[b"select", b"with"]));
+        let separate_close = state.table || (block && word(state.previous, b"as"));
+        state.groups.push((block, separate_close, state.depth, state.clause, state.list));
+        if block {
+            let outer_body = state.clause && !flags.from_subquery;
+            state.depth = state.depth.saturating_add(if outer_body { 2 } else { 1 });
+            state.clause = false;
+            state.list = state.table;
+        }
+        state.table = false;
+        state.insert_target = false;
+    }
+}
+
+#[total]
+fn follow_clauses(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8])
+    ensures { state.new ≡ specs.follow_clauses (2 ^ usize_bits - 1) state.old flags.now token.now }
+{
+    if flags.clause_head {
+        state.clause = true;
+        state.list = !in_words(token, &[b"where", b"having"]);
+    }
+    if flags.is_word && word(token, b"table") && in_words(state.previous, &[b"create", b"temporary", b"unlogged"]) {
+        state.table = true;
+    }
+    if flags.is_word && word(token, b"case") {
+        state.case_depth = state.case_depth.saturating_add(1);
+    } else if flags.case_end {
+        state.case_depth = state.case_depth.saturating_sub(1);
+    }
+}
+
+#[total]
+fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'a [u8])
+    ensures { state.new ≡ specs.end_token state.old flags.now kind token.now }
+{
+    if token == b";" && state.groups.is_empty() {
+        state.clause = false;
+        state.list = false;
+        state.table = false;
+        state.insert_target = false;
+        state.case_depth = 0;
+    }
+    if kind == lex::STRING {
+        state.previous_string = true;
+    } else if !comment(kind) {
+        state.previous_string = false;
+    }
+    state.after_clause = flags.clause_head || flags.clause_suffix;
+    state.join_prefix = flags.join && !word(token, b"join");
+    state.previous = token;
+    state.prior_kind = kind;
+    state.gap = b"";
+}
+
+#[total]
+fn update_state<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'a [u8],
+    rest: &[u8], column: usize, remove_comments: bool)
+    ensures {
+        state.new ≡ specs.finish_state (2 ^ usize_bits - 1) remove_comments
+            state.old flags.now kind token.now rest.now column
+    }
+{
+    state.column = column.saturating_add(token.len());
+    enter_group(state, flags, rest, remove_comments);
+    follow_clauses(state, flags, token);
+    end_token(state, flags, kind, token);
+}
+
+#[total]
+fn emit_token(out: &mut Vec<u8>, kind: u8, token: &[u8], case: u8)
+    ensures {
+        out.new ≡ out.old ++ specs.style_bytes
+        (cond (eqb kind 1 && specs.any_word token.now specs.keywords) case 0) token.now }
+{
+    emit(out, token, if kind == lex::WORD && keyword(token) { case } else { 0 });
+}
+
+#[total]
+fn pass_through(kind: u8, token: &[u8]) -> bool
+    ensures { result ≡ specs.passthrough kind token.now }
+{
+    kind == lex::META || token == b":" || (kind == lex::WORD && word(token, b"copy"))
+}
+
+#[total]
+fn render_token<'a>(state: &mut LayoutState<'a>, out: &mut Vec<u8>, options: &Options,
+    kind: u8, token: &'a [u8], rest: &[u8]) -> bool
+    ensures {
+        specs.Applied (specs.step_layout (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+            options.now.spaces options.now.width state.old kind token.now rest.now)
+            result state.new out.old out.new
+    }
+{
+    if kind == lex::SPACE {
+        state.gap = token;
+        return true;
+    }
+    if options.remove_comments && comment(kind) {
+        return true;
+    }
+    // psql commands and COPY data use line semantics outside the SQL lexer.
+    if pass_through(kind, token) {
+        return false;
+    }
+    let flags = prepare(state, kind, token, rest, options.remove_comments);
+    let column = render_spacing(out, state, &flags, kind, token, options);
+    emit_token(out, kind, token, options.case);
+    update_state(state, &flags, kind, token, rest, column, options.remove_comments);
+    true
+}
+
+#[total]
+fn finish_output(state: &LayoutState<'_>, mut out: Vec<u8>) -> Vec<u8>
+    ensures { result ≡ specs.finish_output state.now out }
+{
     if !out.is_empty() {
         out.push(b'\n');
-        if previous == b";" {
+        if state.previous == b";" {
             out.push(b'\n');
         }
     }
@@ -364,7 +592,29 @@ fn candidate(mut source: &[u8], options: &Options) -> Vec<u8> {
 }
 
 #[total]
-fn at_operator(token: &[u8]) -> u8 {
+fn candidate(mut source: &[u8], options: &Options) -> Vec<u8>
+    ensures {
+        result ≡ specs.render (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+        options.now.spaces options.now.width source.now }
+{
+    let mut out = Vec::new();
+    let mut state = initial_state();
+    let mut fuel = source.len();
+    'render: while fuel != 0 && !source.is_empty() {
+        let (kind, token, rest) = lex::next(source);
+        if !render_token(&mut state, &mut out, options, kind, token, rest) {
+            return Vec::new();
+        }
+        source = rest;
+        fuel -= 1;
+    }
+    finish_output(&state, out)
+}
+
+#[total]
+fn at_operator(token: &[u8]) -> u8
+    ensures { result ≡ cond (eqb (length token.now) 1) (specs.byte_at token.now 0) 0 }
+{
     if token.len() == 1 { lex::at(token, 0) } else { 0 }
 }
 
@@ -392,7 +642,11 @@ fn select(
 
 /// Only publish a layout that preserves the scanned tokens and is a fixed point.
 #[total]
-pub fn format(input: &[u8], options: &Options) -> Vec<u8>
+fn checked_format(input: &[u8], options: &Options) -> Vec<u8>
+    ensures model {
+        result ≡ specs.formatted (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+            options.now.spaces options.now.width input.now
+    }
     ensures token_stream {
         specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case result
           ≡ specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case input.now
@@ -407,4 +661,24 @@ pub fn format(input: &[u8], options: &Options) -> Vec<u8>
         Vec::new()
     };
     select(input, output, before.as_slice(), after.as_slice(), repeated.as_slice())
+}
+
+
+/// Format the SQL according to the checked token-preserving fixed-point model.
+#[total]
+pub fn format(input: &[u8], options: &Options) -> Vec<u8>
+    ensures model {
+        result ≡ specs.formatted (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+            options.now.spaces options.now.width input.now
+    }
+    ensures token_stream {
+        specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case result
+          ≡ specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case input.now
+    }
+    ensures idempotent {
+        specs.formatted (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+            options.now.spaces options.now.width result ≡ result
+    }
+{
+    checked_format(input, options)
 }

@@ -1,0 +1,48 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌<◌
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.core.specs.Text.Str use SameButCase
+from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
+from Rattle.core.specs.Traits.Cmp use list_eq
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use some
+from std.Path use ap, refl, ◌≡◌
+
+abbrev pub bytes_equal : List ℕ → List ℕ → Bool
+bytes_equal = list_eq (λ x y. is_eq (nat_cmp x y))
+
+abbrev pub same_word : List ℕ → List ℕ → Bool
+same_word = list_eq (λ x y. eqb (to_ascii_lowercase x) (to_ascii_lowercase y))
+
+abbrev pub any_word : List ℕ → List (List ℕ) → Bool
+any_word _ [] = false
+any_word word (x ∷ xs) = same_word word x || any_word word xs
+
+lift : (x y : ℕ) (xs ys : List ℕ)
+    → to_ascii_lowercase x ≡ to_ascii_lowercase y → SameButCase xs ys
+    → SameButCase (x ∷ xs) (y ∷ ys)
+lift x y xs ys first rest =
+    (ap suc rest.0, by_index)
+  where
+    by_index : (i a b : ℕ) → i < length (x ∷ xs)
+        → get_elem? (x ∷ xs) i ≡ some a → get_elem? (y ∷ ys) i ≡ some b
+        → to_ascii_lowercase a ≡ to_ascii_lowercase b
+    by_index zero a b _ one two = grind only (one, two, first)
+    by_index (suc i) a b fits one two = rest.1 i a b (omega only (fits)) one two
+
+pub same-word-law : (xs ys : List ℕ) → (same_word xs ys ≡ true) ↔ SameButCase xs ys
+same-word-law [] [] = (λ _. (refl, λ i _ _ fits _ _. absurd (omega only (fits))), λ _. refl)
+same-word-law [] (_ ∷ _) = (λ no. absurd (grind only (no)), λ no. absurd (omega only (no.0)))
+same-word-law (_ ∷ _) [] = (λ no. absurd (grind only (no)), λ no. absurd (omega only (no.0)))
+same-word-law (x ∷ xs) (y ∷ ys) =
+    let ih = same-word-law xs ys in
+    (λ both. lift x y xs ys (grind only (both)) (ih.0 (grind only (both))),
+     λ same.
+        let first = same.1 0 x y omega refl refl in
+        let rest : SameButCase xs ys =
+            (omega only (same.0), λ i a b fits one two.
+                same.1 (suc i) a b (omega only (fits)) one two) in
+        grind only (ih.1 rest, first))

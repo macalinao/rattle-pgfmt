@@ -1,22 +1,31 @@
-from RattleGenerated.Prelude use ThisTarget, usize_bits, length, ◌<◌, ◌^◌, ◌-◌, inl, inr
+from RattleGenerated.Prelude use ThisTarget, Bool, false, true, cond, usize_bits, length, ◌<◌, ◌^◌, ◌-◌, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.needs use
-    lex-at-returns-goal, layout-format-returns-clause-token_stream-goal,
-    layout-signature-tokens-preserved-goal, layout-newline-loop-remaining-preserved-goal,
+    lex-at-returns-goal, layout-checked_format-returns-clause-token_stream-goal,
+    layout-signature-tokens-preserved-goal, layout-word-returns-goal,
+    layout-significant-returns-then-not-trivia-clause-model-goal, layout-significant-look-preserved-goal,
+    layout-significant-returns-clause-model-goal, layout-newline-loop-remaining-preserved-goal,
+    layout-multiple_rows-row_scan-preserved-goal, layout-multiple_rows-returns-then-finished-goal,
+    layout-multiple_rows-returns-goal,
     lex-comment-returns-then-closed-goal, lex-comment-loop-index-preserved-goal, lex-comment-returns-goal,
     lex-dollar_quoted-returns-then-starts_with-goal, lex-dollar_quoted-loop-index-preserved-goal,
     lex-dollar_quoted-returns-goal, lex-operator_len-loop-index-preserved-goal, lex-operator_len-returns-goal,
-    lex-operator_len-returns-then-stop_operator-goal
+    lex-operator_len-returns-then-stop_operator-goal,
+    layout-candidate-returns-goal, layout-candidate-returns-then-not-render_token-goal, layout-candidate-render-preserved-goal
+from Rattle.pgfmt.specs.Layout use applied-abort, applied-continue, render-done, render-step
+from Rattle.pgfmt.specs.Formatter use formatted-idempotent, short_circuit
+from Rattle.pgfmt.specs.Words use same_word, same-word-law
+from Rattle.pgfmt.specs.Lookahead use Looking, first_token, first-token-done, first-token-step, rows-tail-done, rows-tail-step
 from Rattle.pgfmt.specs.Lexical use
     comment-end-empty, comment-end-step, dollar-end-empty, dollar-end-step, op-end-empty, op-end-step,
     prefix-end-empty, prefix-end-step, prefix-end-stop, quote-end-empty, quote-end-step
 from Rattle.pgfmt.specs.Tokens use encode-injective
-from Rattle.pgfmt.specs.Projection use encoded-stream-done, encoded-stream-step, project
+from Rattle.pgfmt.specs.Projection use encoded-stream-done, encoded-stream-step, project, trivia
 from Rattle.pgfmt.specs.RenderBytes use padding-step, padding-zero
 from native.List use get_elem?-eq-get_or, get_or-eq_default, lengths, take-append-drop
 from std.List use append-nil, append_assoc
-from std.Path use ap, refl, sym, ◌∙◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use auto, with_lists
 
 pub ruleset default_tactic = (
@@ -95,8 +104,8 @@ lex-operator_len-returns k =
         k.loop-index.without_sign k.args.bytes.now (omega (k.len.ensures.value, k.loop-index-test.is)) in
     grind (done, k.loop-index.invariant)
 
-pub layout-format-returns-clause-token_stream {𝓁} : layout-format-returns-clause-token_stream-goal {𝓁}
-layout-format-returns-clause-token_stream k =
+pub layout-checked_format-returns-clause-token_stream {𝓁} : layout-checked_format-returns-clause-token_stream-goal {𝓁}
+layout-checked_format-returns-clause-token_stream k =
     elim k.select.ensures.checked [
         inl original ↦ rw original refl
       | inr chosen ↦
@@ -129,3 +138,130 @@ pub layout-newline-loop-remaining-preserved {𝓁} : layout-newline-loop-remaini
 layout-newline-loop-remaining-preserved k =
     let step = padding-step k.loop-remaining.remaining (omega only (k.loop-remaining-test.is)) in
     grind only (step, k.loop-remaining.invariant, k.push-2.ensures.value, k.remaining.is, append_assoc)
+
+pub layout-significant-returns-then-not-trivia-clause-model {𝓁} :
+    layout-significant-returns-then-not-trivia-clause-model-goal {𝓁}
+layout-significant-returns-then-not-trivia-clause-model k =
+    let nonempty : 0 < length k.look.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let step = first-token-step (2 ^ usize_bits - 1) k.args.remove_comments k.look.fuel
+        k.look.source.now (omega only (k.if-fuel-ne0.is)) nonempty in
+    let model = k.next-kind.ensures.model in
+    let shape : Looking → Type 0 = λ item.
+      first_token (2 ^ usize_bits - 1) k.args.remove_comments k.look.fuel k.look.source.now ≡
+        cond (trivia k.args.remove_comments item.0)
+          (first_token (2 ^ usize_bits - 1) k.args.remove_comments (k.look.fuel - 1) item.2) item in
+    let recurrence = subst shape (sym model) step in
+    grind only (recurrence, k.look.invariant.2, k.trivia.ensures.value, k.if-not-trivia.is)
+
+pub layout-significant-look-preserved {𝓁} : layout-significant-look-preserved-goal {𝓁}
+layout-significant-look-preserved k =
+    let nonempty : 0 < length k.look.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let step = first-token-step (2 ^ usize_bits - 1) k.args.remove_comments k.look.fuel
+        k.look.source.now (omega only (k.if-fuel-ne0.is)) nonempty in
+    let model = k.next-kind.ensures.model in
+    let shape : Looking → Type 0 = λ item.
+      first_token (2 ^ usize_bits - 1) k.args.remove_comments k.look.fuel k.look.source.now ≡
+        cond (trivia k.args.remove_comments item.0)
+          (first_token (2 ^ usize_bits - 1) k.args.remove_comments (k.look.fuel - 1) item.2) item in
+    let recurrence = subst shape (sym model) step in
+    (omega only (k.look.invariant.0, k.fuel.is, k.next-kind.ensures.progress nonempty),
+     omega only (k.fuel.is, k.look.invariant.1),
+     grind only (recurrence, k.look.invariant.2, k.fuel.is, k.trivia.ensures.value, k.if-not-trivia.is))
+
+pub layout-significant-returns-clause-model {𝓁} : layout-significant-returns-clause-model-goal {𝓁}
+layout-significant-returns-clause-model k =
+    let empty : length k.look.source.now ≡ 0 =
+      elim k.not-then-fuel-ne0.branch [
+        inl way ↦ omega only (way.if-fuel-ne0.is, k.look.invariant.0)
+      | inr way ↦ grind only (way.is_empty.ensures.value, way.if-not-is_empty.is)
+      ] in
+    let done = first-token-done (2 ^ usize_bits - 1) k.args.remove_comments k.look.fuel k.look.source.now empty in
+    grind only (done, k.look.invariant.2)
+
+same_bool : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+same_bool false false _ _ = refl
+same_bool true true _ _ = refl
+same_bool false true _ backwards = backwards refl
+same_bool true false onwards _ = sym (onwards refl)
+
+pub layout-word-returns {𝓁} : layout-word-returns-goal {𝓁}
+layout-word-returns k =
+    let library = k.eq_ignore_ascii_case.ensures.value in
+    let math = same-word-law k.args.bytes.now k.args.spelling.now in
+    same_bool k.eq_ignore_ascii_case.result (same_word k.args.bytes.now k.args.spelling.now)
+      (λ t. math.1 (library.0 t)) (λ t. library.1 (math.0 t))
+
+pub layout-multiple_rows-row_scan-preserved {𝓁} : layout-multiple_rows-row_scan-preserved-goal {𝓁}
+layout-multiple_rows-row_scan-preserved k =
+    let nonempty : 0 < length k.row_scan.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let progresses = k.significant-token.ensures.progress nonempty in
+    let recurrence = rows-tail-step (2 ^ usize_bits - 1) k.args.remove_comments k.row_scan.fuel
+        k.row_scan.depth k.row_scan.source.now (omega only (k.if-fuel-ne0.is)) nonempty in
+    let model = k.significant-token.ensures.model in
+    let step = rw (← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
+    (omega only (k.row_scan.invariant.0, progresses, k.fuel.is),
+     grind only (step, k.row_scan.invariant.1, k.row_turn-new_depth.ensures.value, k.if-finished.is, k.fuel.is))
+
+pub layout-multiple_rows-returns-then-finished {𝓁} : layout-multiple_rows-returns-then-finished-goal {𝓁}
+layout-multiple_rows-returns-then-finished k =
+    let nonempty : 0 < length k.row_scan.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let recurrence = rows-tail-step (2 ^ usize_bits - 1) k.args.remove_comments k.row_scan.fuel
+        k.row_scan.depth k.row_scan.source.now (omega only (k.if-fuel-ne0.is)) nonempty in
+    let model = k.significant-token.ensures.model in
+    let step = rw (← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
+    let after = ap (λ x. x.1) k.significant-next.ensures.model in
+    grind (step, k.row_scan.invariant.1, k.row_turn-new_depth.ensures.value,
+      k.if-finished.is, after, k.eq-then-finished.ensures.value)
+
+pub layout-multiple_rows-returns {𝓁} : layout-multiple_rows-returns-goal {𝓁}
+layout-multiple_rows-returns k =
+    let empty : length k.row_scan.source.now ≡ 0 =
+      elim k.not-then-fuel-ne0.branch [
+        inl way ↦ omega only (way.if-fuel-ne0.is, k.row_scan.invariant.0)
+      | inr way ↦ grind only (way.is_empty.ensures.value, way.if-not-is_empty.is)
+      ] in
+    let done = rows-tail-done (2 ^ usize_bits - 1) k.args.remove_comments
+        k.row_scan.fuel k.row_scan.depth k.row_scan.source.now empty in
+    grind only (done, k.row_scan.invariant.1)
+
+
+pub layout-candidate-returns {𝓁} : layout-candidate-returns-goal {𝓁}
+layout-candidate-returns k =
+    let empty : length k.render.source.now ≡ 0 =
+      elim k.not-then-fuel-ne0.branch [
+        inl way ↦ omega only (way.if-fuel-ne0.is, k.render.invariant.0)
+      | inr way ↦ grind only (way.is_empty.ensures.value, way.if-not-is_empty.is)
+      ] in
+    let o = k.args.options.now in
+    let done = render-done (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
+        k.render.fuel k.render.state k.render.out k.render.source.now empty in
+    grind only (done, k.finish_output.ensures.value, k.render.invariant.1)
+
+pub layout-candidate-returns-then-not-render_token {𝓁} : layout-candidate-returns-then-not-render_token-goal {𝓁}
+layout-candidate-returns-then-not-render_token k =
+    let nonempty : 0 < length k.render.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let o = k.args.options.now in
+    let recurrence = render-step (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
+        k.render.fuel k.render.state k.render.out k.render.source.now (omega only (k.if-fuel-ne0.is)) nonempty in
+    let model = k.next-kind.ensures.model in
+    let step = rw (← ap (λ x. x.0) model, ← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
+    let applied = rw k.if-not-render_token.is at k.render_token.ensures.value in
+    let abort = applied-abort (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
+        (k.render.fuel - 1) k.render.out k.next-kind.result.2.now _
+        k.borrow-render_token.new k.borrow-render_token-then-not-is_empty.new applied in
+    grind only (abort, step, k.render.invariant.1, k.new.ensures.value)
+
+pub layout-candidate-render-preserved {𝓁} : layout-candidate-render-preserved-goal {𝓁}
+layout-candidate-render-preserved k =
+    let nonempty : 0 < length k.render.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let o = k.args.options.now in
+    let recurrence = render-step (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
+        k.render.fuel k.render.state k.render.out k.render.source.now (omega only (k.if-fuel-ne0.is)) nonempty in
+    let model = k.next-kind.ensures.model in
+    let step = rw (← ap (λ x. x.0) model, ← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
+    let applied = rw k.if-not-render_token.is at k.render_token.ensures.value in
+    let continuation = applied-continue (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
+        (k.render.fuel - 1) k.render.out k.next-kind.result.2.now _
+        k.borrow-render_token.new k.borrow-render_token-then-not-is_empty.new applied in
+    (omega only (k.fuel.is, k.render.invariant.0, k.next-kind.ensures.progress nonempty),
+     grind only (continuation, step, k.render.invariant.1, k.fuel.is))
