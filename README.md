@@ -153,8 +153,8 @@ A second formatter pass checks byte idempotence.
 
 ## Benchmark
 
-The public fixture benchmark measured 3.21 ms median per file for Rattle and
-143.57 ms for pg_format. The synthetic 1 MiB case took 0.403 s and 21.300 s,
+The public fixture benchmark measured 2.49 ms median per file for Rattle and
+115.38 ms for pg_format. The synthetic 1 MiB case took 0.296 s and 17.790 s,
 respectively. The [scorecard](SCORECARD.md#performance) gives the tested
 revision, throughput, and failure counts.
 

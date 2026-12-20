@@ -46,7 +46,7 @@ among the eight inputs rejected by PostgreSQL's scanner.
 
 ## Performance
 
-A sequential benchmark on x86-64 Linux ran both executables once per
+The sequential benchmark on x86-64 Linux ran both executables once per
 scanner-accepted public fixture, with their invocation order alternating.
 It includes process startup and stdin/stdout. The 352 successful pairs
 contribute to latency and throughput. The other nine all failed on the
@@ -55,10 +55,10 @@ to make 1,048,524 bytes of SQL.
 
 | Formatter | Median fixture | P95 fixture | Public throughput | Large file | Large throughput |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Rattle (`f88becb`) | 3.21 ms | 14.79 ms | 2.77 MiB/s | 0.403 s | 2.48 MiB/s |
-| pg_format 5.11 | 143.57 ms | 1157.61 ms | 0.03 MiB/s | 21.300 s | 0.05 MiB/s |
+| Rattle (`5ec8379`) | 2.49 ms | 13.71 ms | 3.00 MiB/s | 0.296 s | 3.37 MiB/s |
+| pg_format 5.11 | 115.38 ms | 1165.72 ms | 0.04 MiB/s | 17.790 s | 0.06 MiB/s |
 
-On the same large input, diagnostic timings were about 42 ms each for lexer
+In the baseline profile, diagnostic timings on the same large input were about 42 ms each for lexer
 reassembly and token projection. The full formatter took 470 ms in that
 profile, concentrating most wall time in the guarded renderer. Timing
 varies with other workloads on the host.
