@@ -1,10 +1,11 @@
-from Prim.Native.Nat use ℕ, min, suc, zero, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use ℕ, max, min, suc, zero, ◌+◌, ◌-◌, ◌<◌
+from Rattle.pgfmt.specs.Copy use copy_extent, copy_stdin
 from Rattle.pgfmt.specs.Lexical use byte_at, lex_step
 from Rattle.pgfmt.specs.Lookahead use first_token, rows
 from Rattle.pgfmt.specs.RenderBytes use has_line_break, padding, spaces_for, style_bytes
 from Rattle.pgfmt.specs.Words use any_word, bytes_equal, same_word
 from native.Bool use eqb, ltb
-from native.List use get_elem?, length, length-eq-zero_iff, take
+from native.List use drop, get_elem?, length, length-eq-zero_iff, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -32,13 +33,14 @@ pub record State : Type 0 where
   pub prior_kind : ℕ
   pub gap : List ℕ
   pub previous_string : Bool
+  pub statement_style : ℕ
 
 abbrev pub initial : State
 initial = record {
     groups = []; depth = 0; column = 0; clause = false; list = false; after_clause = false;
     table = false; insert_target = false; insert = false; update = false; delete = false;
     join_prefix = false; case_depth = 0; previous = []; prior_kind = 0; gap = [];
-    previous_string = false;
+    previous_string = false; statement_style = 0;
 }
 
 abbrev pub last_group : List Group → Option Group
@@ -64,8 +66,27 @@ is_comment kind = eqb kind 3 || eqb kind 4
 abbrev empty : {A : Type 0} → List A → Bool
 empty xs = eqb (length xs) 0
 
-abbrev pub passthrough : ℕ → List ℕ → Bool
-passthrough kind token = eqb kind 5 || bytes_equal token (bytes ":") || (eqb kind 1 && same_word token (bytes "copy"))
+abbrev pub copy_command : State → ℕ → List ℕ → Bool
+copy_command state kind token =
+    (eqb kind 5 && same_word (take 5 token) (bytes "\\copy")) ||
+    (eqb kind 1 && same_word token (bytes "copy") &&
+      (empty state.previous || bytes_equal state.previous (bytes ";") ||
+       eqb state.prior_kind 3 || eqb state.prior_kind 4 || eqb state.prior_kind 5))
+
+abbrev pub passthrough : ℕ → State → ℕ → List ℕ → List ℕ → Bool
+passthrough cap state kind token rest =
+    let header = cond (eqb kind 5) (drop 1 token) rest in
+    copy_command state kind token && copy_stdin cap (length header) false header
+
+abbrev pub preserve_gap : State → ℕ → List ℕ → Bool
+preserve_gap state kind token =
+    (state.previous_string && eqb kind 2) ||
+    eqb kind 5 || eqb state.prior_kind 5 ||
+    bytes_equal token (bytes ":") || bytes_equal state.previous (bytes ":") ||
+    (eqb kind 6 && eqb state.prior_kind 6)
+
+abbrev pub line_padding : Bool → ℕ → List ℕ
+line_padding extra count = cond extra (10 ∷ 10 ∷ padding count) (10 ∷ padding count)
 
 pub record Flags : Type 0 where
   pub open_group : Bool
@@ -120,7 +141,7 @@ prepare cap remove original kind token rest =
         is_word = is_word; values = values; values_rows = values_rows; delete_where = delete_where;
         clause_head = clause_head; clause_suffix = clause_suffix;
         join = is_word && not inline && any_word token [ bytes "join", bytes "left", bytes "right", bytes "inner", bytes "outer", bytes "full", bytes "cross", bytes "natural" ];
-        after_set = is_word && any_word token [ bytes "union", bytes "intersect", bytes "except", bytes "limit" ];
+        after_set = is_word && any_word token [ bytes "union", bytes "intersect", bytes "except", bytes "limit", bytes "window" ];
         logical = is_word && not inline && any_word token [ bytes "and", bytes "or" ];
         case_end = ltb 0 s.case_depth && is_word && same_word token (bytes "end");
         case_else = ltb 0 s.case_depth && is_word && same_word token (bytes "else");
@@ -128,34 +149,69 @@ prepare cap remove original kind token rest =
         from_subquery = open_group && same_word previous (bytes "from");
       })
 
+abbrev pub alter_actions : List (List ℕ)
+alter_actions = [ bytes "add", bytes "alter", bytes "drop", bytes "rename", bytes "enable",
+    bytes "disable", bytes "validate", bytes "attach", bytes "detach" ]
+
+abbrev pub routine_attributes : List (List ℕ)
+routine_attributes = [ bytes "returns", bytes "language", bytes "immutable", bytes "stable",
+    bytes "volatile", bytes "strict", bytes "security", bytes "parallel", bytes "cost", bytes "rows",
+    bytes "set", bytes "support", bytes "as" ]
+
+abbrev pub header_break : State → Flags → List ℕ → Bool
+header_break s f token =
+    f.is_word && empty s.groups &&
+    (((eqb s.statement_style 1 && not (same_word s.previous (bytes "table"))) ||
+       (eqb s.statement_style 2 && bytes_equal s.previous (bytes ","))) && any_word token alter_actions ||
+     (eqb s.statement_style 4 && any_word token routine_attributes))
+
+abbrev pub space_before_open : State → Bool
+space_before_open s = empty s.groups && (eqb s.statement_style 3 || eqb s.statement_style 4)
+
+abbrev pub update_statement_style : State → Flags → ℕ → List ℕ → ℕ
+update_statement_style s f kind token =
+    cond (empty s.groups)
+      (cond (bytes_equal token (bytes ";")) 0
+      (cond (eqb kind 1 && same_word token (bytes "with") &&
+          (empty s.previous || bytes_equal s.previous (bytes ";") || is_comment s.prior_kind || eqb s.prior_kind 5)) 5
+      (cond (eqb s.statement_style 5 && eqb kind 1 &&
+          any_word token [ bytes "select", bytes "insert", bytes "update", bytes "delete" ]) 0
+      (cond (eqb kind 1 && same_word s.previous (bytes "alter") && same_word token (bytes "table")) 1
+      (cond (eqb kind 1 && any_word s.previous [ bytes "create", bytes "unique" ] && same_word token (bytes "index")) 3
+      (cond (eqb kind 1 && any_word s.previous [ bytes "create", bytes "replace" ]
+          && any_word token [ bytes "function", bytes "procedure" ]) 4
+      (cond (eqb s.statement_style 1 && header_break s f token) 2 s.statement_style)))))))
+      s.statement_style
+
 abbrev pub spacing : ℕ → ℕ → ℕ → State → Flags → ℕ → List ℕ → List ℕ × ℕ
 spacing cap spaces width s f kind token =
     let previous = s.previous in
-    let comma_break = bytes_equal previous (bytes ",") && not f.inline && s.list in
+    let comma_break = bytes_equal previous (bytes ",") && not f.inline && (s.list || eqb s.statement_style 5) in
     let open_block = bytes_equal previous (bytes "(") && not f.inline in
-    let indent = cond (f.values && not f.values_rows) (add_sat cap s.depth 1)
+    let header = header_break s f token in
+    let indent = cond (header || (f.values && not f.values_rows)) (add_sat cap s.depth 1)
       (cond (f.clause_head || f.after_set || f.delete_where || f.closing_block)
          s.depth (add_sat cap s.depth (cond s.clause 1 0))) in
-    let case_indent = s.case_depth - cond (f.case_end || f.case_else) 1 0 in
-    let break_line = f.closing_block || f.clause_head || f.values || f.delete_where || f.after_set ||
-      (f.join && not s.join_prefix) || f.logical || f.case_end || f.case_else || comma_break ||
+    let case_when = ltb 0 s.case_depth && f.is_word && same_word token (bytes "when") &&
+        not (same_word previous (bytes "case")) in
+    let case_indent = s.case_depth - cond (f.case_end || f.case_else || case_when) 1 0 in
+    let break_line = header || f.closing_block || f.clause_head || f.values || f.delete_where || f.after_set ||
+      (f.join && not s.join_prefix) || f.logical || f.case_end || f.case_else || case_when || comma_break ||
       open_block || f.terminator || (s.after_clause && not f.clause_suffix && not f.from_subquery) ||
       (ltb 0 s.case_depth && any_word previous [ bytes "then", bytes "else" ]) ||
       eqb s.prior_kind 4 || (is_comment kind && has_line_break s.gap) in
-    let at_op = cond (eqb (length token) 1) (byte_at token 0) 0 in
     let tight = bytes_equal token (bytes ";") || bytes_equal token (bytes ",") || f.close_group ||
       bytes_equal token (bytes "]") || bytes_equal token (bytes ".") || bytes_equal previous (bytes ".") ||
       bytes_equal token (bytes "::") || bytes_equal previous (bytes "::") || bytes_equal token (bytes "[") ||
       bytes_equal previous (bytes "[") || bytes_equal previous (bytes "(") ||
-      (f.open_group && not s.table && not s.insert_target && not (bytes_equal previous (bytes ",")) &&
+      (f.open_group && not (space_before_open s) && not s.table && not s.insert_target && not (bytes_equal previous (bytes ",")) &&
         not (any_word previous [ bytes "as", bytes "in", bytes "values", bytes "check", bytes "exists",
-          bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over" ])) ||
-      (eqb kind 6 && (eqb at_op 43 || eqb at_op 45) && eqb s.prior_kind 6) in
+          bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over" ])) in
     let wrap = ltb 0 width && not tight && ltb width (add_sat cap (add_sat cap s.column (length token)) 1) in
     let count = spaces_for cap (add_sat cap indent case_indent) spaces in
     cond (empty previous) ([], s.column)
-    (cond (s.previous_string && eqb kind 2) (s.gap, s.column)
-    (cond (break_line || wrap) (cond f.terminator (10 ∷ 10 ∷ padding count) (10 ∷ padding count), count)
+    (cond (preserve_gap s kind token) (s.gap, s.column)
+    (cond (break_line || wrap) (line_padding f.terminator count, count)
     (cond tight ([], s.column) ([ 32 ], add_sat cap s.column 1))))
 
 abbrev pub keywords : List (List ℕ)
@@ -171,7 +227,8 @@ keywords = [
     bytes "over", bytes "partition", bytes "primary", bytes "procedure", bytes "recursive", bytes "references", bytes "replace", bytes "returning",
     bytes "returns", bytes "revoke", bytes "right", bytes "rollback", bytes "select", bytes "set", bytes "table", bytes "then",
     bytes "true", bytes "truncate", bytes "union", bytes "unique", bytes "update", bytes "using", bytes "values", bytes "view",
-    bytes "when", bytes "where", bytes "window", bytes "with"
+    bytes "when", bytes "where", bytes "window", bytes "with",
+    bytes "add", bytes "rename", bytes "enable", bytes "disable", bytes "validate", bytes "attach", bytes "detach", bytes "immutable", bytes "stable", bytes "volatile", bytes "strict", bytes "security", bytes "parallel", bytes "cost", bytes "rows", bytes "support", bytes "concurrently", bytes "include"
 ]
 
 abbrev pub enter_group : ℕ → Bool → State → Flags → List ℕ → State
@@ -212,6 +269,7 @@ end_token s f kind token =
         previous_string = eqb kind 2 || (is_comment kind && s.previous_string);
         after_clause = f.clause_head || f.clause_suffix;
         join_prefix = f.join && not (same_word token (bytes "join"));
+        statement_style = update_statement_style s f kind token;
         previous = token; prior_kind = kind; gap = [];
     }
 
@@ -226,7 +284,7 @@ abbrev pub step_layout :
 step_layout cap remove case spaces width state kind token rest =
     cond (eqb kind 0) (some (record state { gap = token }, []))
     (cond (remove && is_comment kind) (some (state, []))
-    (cond (passthrough kind token) none
+    (cond (passthrough cap state kind token rest) none
       (let prepared = prepare cap remove state kind token rest in
        let rendered = spacing cap spaces width prepared.0 prepared.1 kind token in
        let style = cond (prepared.1.is_word && any_word token keywords) case 0 in
@@ -237,16 +295,29 @@ abbrev pub finish_output : State → List ℕ → List ℕ
 finish_output state out = cond (empty out) out
     (out ++ cond (bytes_equal state.previous (bytes ";")) [ 10, 10 ] [ 10 ])
 
+abbrev pub after_copy : State
+after_copy = record initial { previous = bytes "\\."; prior_kind = 5 }
+
+abbrev pub render_plan :
+    ℕ → Bool → ℕ → ℕ → ℕ → State → List ℕ → Option (State × List ℕ) × List ℕ
+render_plan cap remove case spaces width state source =
+    let next = lex_step source cap in
+    let copied = copy_extent source true 0 in
+    let extent = min (max copied.0 1) (length source) in
+    cond (passthrough cap state next.0 next.1 next.2 && copied.1)
+      (some (after_copy, state.gap ++ take extent source), drop extent source)
+      (step_layout cap remove case spaces width state next.0 next.1 next.2, next.2)
+
 unfoldable pub render_from :
     ℕ → Bool → ℕ → ℕ → ℕ → ℕ → State → List ℕ → List ℕ → List ℕ
 render_from _ _ _ _ _ zero state out _ = finish_output state out
 render_from _ _ _ _ _ (suc _) state out [] = finish_output state out
 render_from cap remove case spaces width (suc fuel) state out (b ∷ bs) =
-    let next = lex_step (b ∷ bs) cap in
-    elim (step_layout cap remove case spaces width state next.0 next.1 next.2) [
+    let plan = render_plan cap remove case spaces width state (b ∷ bs) in
+    elim plan.0 [
         none ↦ []
       | some (updated, fragment) ↦
-           render_from cap remove case spaces width fuel updated (out ++ fragment) next.2
+           render_from cap remove case spaces width fuel updated (out ++ fragment) plan.1
     ]
 
 abbrev pub render : ℕ → Bool → ℕ → ℕ → ℕ → List ℕ → List ℕ
@@ -280,10 +351,9 @@ render_continue cap remove case spaces width fuel out rest result =
 pub render-step :
     (cap : ℕ) (remove : Bool) (case spaces width fuel : ℕ) (state : State) (out source : List ℕ)
     → 0 < fuel → 0 < length source
-    → let next = lex_step source cap in
+    → let plan = render_plan cap remove case spaces width state source in
       render_from cap remove case spaces width fuel state out source ≡
-        render_continue cap remove case spaces width (fuel - 1) out next.2
-          (step_layout cap remove case spaces width state next.0 next.1 next.2)
+        render_continue cap remove case spaces width (fuel - 1) out plan.1 plan.0
 unfolding render_from
 render-step _ _ _ _ _ zero _ _ _ f _ = absurd (omega f)
 render-step _ _ _ _ _ (suc _) _ _ [] _ s = absurd (omega s)

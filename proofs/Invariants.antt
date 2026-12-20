@@ -1,14 +1,15 @@
-from RattleGenerated.Prelude use ThisTarget, false, usize_bits, ◌^◌, length, min, ◌-◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ⊤
+from RattleGenerated.Prelude use ThisTarget, false, true, usize_bits, ◌^◌, length, min, ◌-◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.given use
-    layout-candidate-given, layout-emit-given, layout-line_break-given, layout-newline-given,
+    layout-candidate-given, layout-copy_extent-given, layout-copy_stdin-given, layout-emit-given, layout-line_break-given, layout-newline-given,
     layout-in_words-given, layout-multiple_rows-given, layout-signature-given,
     layout-significant-given, layout-write_token-given, lex-append-given, lex-comment-given, lex-dollar_quoted-given,
     lex-operator_len-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
 
 from std.List use map
 from Rattle.pgfmt.specs.Words use any_word
+from Rattle.pgfmt.specs.Copy use copy_extent, copy_stdin
 from Rattle.pgfmt.specs.Layout use render, render_from
 from Rattle.pgfmt.specs.Lookahead use first_token, rows, rows_tail
 from Rattle.pgfmt.specs.Lexical use comment_end, dollar_end, op_end, prefix_end, quote_end
@@ -143,4 +144,22 @@ layout-in_words = record {
   loop-spelling = λ now.
     any_word now.bytes.now (map (λ x. x.now) now.spelling-iterator)
       ≡ any_word now.args.bytes.now (map (λ x. x.now) now.args.spellings.now);
+}
+
+abbrev pub layout-copy_extent {𝓁} : layout-copy_extent-given {𝓁, _}
+layout-copy_extent = record {
+  loop-index = λ now.
+    (now.index ≤ length now.source.now)
+    × (copy_extent now.source.now now.line_start now.index ≡ copy_extent now.source.now true 0);
+  loop-index-measure = λ now. length now.source - now.index;
+}
+
+
+abbrev pub layout-copy_stdin {𝓁} : layout-copy_stdin-given {𝓁, _}
+layout-copy_stdin = record {
+  scan = λ now.
+    (length now.source.now ≤ now.fuel)
+    × (copy_stdin (2 ^ usize_bits - 1) now.fuel now.from now.source.now
+        ≡ copy_stdin (2 ^ usize_bits - 1) (length now.args.source.now) false now.args.source.now);
+  scan-measure = λ now. now.fuel;
 }

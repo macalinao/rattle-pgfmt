@@ -73,9 +73,9 @@ bazel-bin/pgfmt -s 2 -u 1 -w 80 < query.sql
 `-s` sets the indent width (default 4). `-u 0|1|2` keeps, lowercases or uppercases
 recognized keywords (default 2). `-w` sets a soft wrap width (default 0, disabled).
 `--nocomment` explicitly permits comment removal. The scanner treats dollar-quoted
-bodies as opaque, including PL/pgSQL and SQL bodies at this stage. The formatter
-preserves complete scripts that contain psql commands or COPY syntax as a
-conservative way to handle their line-sensitive input.
+bodies as opaque, including PL/pgSQL and SQL bodies. The formatter keeps psql
+commands and inline COPY blocks verbatim while formatting the surrounding SQL.
+An inline COPY block must end with a `\.` line for formatting to resume.
 
 ## Verification status
 
@@ -84,19 +84,19 @@ conservative way to handle their line-sensitive input.
   strictly shortens the remaining slice for nonempty input.
 - [Lexer reassembly](src/lex.rt#L362) proves termination
   and byte-for-byte recovery of the input.
-- [Token signatures](src/layout.rt#L163) exactly encode
+- [Token signatures](src/layout.rt#L164) exactly encode
   the concrete lexer model's significant tokens. [Token framing](specs/Tokens.antt#L40)
   proves that equal signatures have identical kinds, spellings, and boundaries.
-- [Formatter contract](src/layout.rt#L669) proves that the
+- [Formatter contract](src/layout.rt#L856) proves that the
   returned SQL has the same ordered significant-token projection as the input.
   This projection ignores whitespace and includes exact comment bytes by
   default. It excludes comments under `--nocomment` and folds unquoted ASCII
   words when keyword case conversion is enabled. Literal bytes, quoted
   identifiers, numeric spellings, and operators retain their exact spelling.
 
-The [renderer contract](src/layout.rt#L595) proves that
+The [renderer contract](src/layout.rt#L789) proves that
 the executable proposal implements the AnTT layout model. The
-[publication guard](src/layout.rt#L622) proves the exact
+[publication guard](src/layout.rt#L809) proves the exact
 acceptance decision, including the token comparison and second proposed
 layout. The [idempotence theorem](specs/Formatter.antt#L50) applies
 to that model. The public formatter contract proves that its bytes equal the
@@ -126,10 +126,13 @@ The corpora stay in their source checkouts.
 
 ```sh
 python3 tools/compare.py --formatter bazel-bin/pgfmt \
-  --upstream /path/to/pgFormatter --migrations /path/to/migrations
+  --upstream /path/to/pgFormatter --migrations /path/to/migrations \
+  --require-accepted
 ```
 
-`--diff` shows diffs for the public pgFormatter fixtures. The harness checks
+`--diff` shows diffs for the public pgFormatter fixtures. `--require-accepted`
+fails on any publication guard fallback on a scanner-accepted public fixture.
+The harness checks
 strict PostgreSQL grammar and lexical token preservation independently. The Rattle scanner checks byte round trips (`--reassemble`) and token
 sequences (`--tokens`) for every fixture, including those the PostgreSQL scanner rejects.
 Keyword spelling is compared case-insensitively and comments byte-for-byte.

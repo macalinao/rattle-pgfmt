@@ -12,7 +12,11 @@ from Rattle.pgfmt.crate.needs use
     lex-dollar_quoted-returns-then-starts_with-goal, lex-dollar_quoted-loop-index-preserved-goal,
     lex-dollar_quoted-returns-goal, lex-operator_len-loop-index-preserved-goal, lex-operator_len-returns-goal,
     lex-operator_len-returns-then-stop_operator-goal,
-    layout-candidate-returns-goal, layout-candidate-returns-then-not-render_token-goal, layout-candidate-render-preserved-goal
+    layout-copy_extent-returns-goal, layout-copy_extent-returns-then-copy_marker-goal, layout-copy_extent-loop-index-preserved-goal,
+    layout-copy_stdin-returns-then-eq-goal, layout-copy_stdin-returns-then-from-in_words-goal,
+    layout-copy_stdin-scan-preserved-goal, layout-copy_stdin-returns-goal,
+    layout-candidate-returns-goal, layout-candidate-returns-then-not-applied-goal, layout-candidate-render-preserved-goal
+from Rattle.pgfmt.specs.Copy use copy-extent-done, copy-extent-step, copy-stdin-empty, copy-stdin-step
 from Rattle.pgfmt.specs.Layout use applied-abort, applied-continue, render-done, render-step
 from Rattle.pgfmt.specs.Formatter use formatted-idempotent, short_circuit
 from Rattle.pgfmt.specs.Words use same_word, same-word-law
@@ -23,7 +27,7 @@ from Rattle.pgfmt.specs.Lexical use
 from Rattle.pgfmt.specs.Tokens use encode-injective
 from Rattle.pgfmt.specs.Projection use encoded-stream-done, encoded-stream-step, project, trivia
 from Rattle.pgfmt.specs.RenderBytes use padding-step, padding-zero
-from native.List use get_elem?-eq-get_or, get_or-eq_default, lengths, take-append-drop
+from native.List use length-eq-zero_iff, get_elem?-eq-get_or, get_or-eq_default, lengths, take-append-drop
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use auto, with_lists
@@ -237,18 +241,17 @@ layout-candidate-returns k =
         k.render.fuel k.render.state k.render.out k.render.source.now empty in
     grind only (done, k.finish_output.ensures.value, k.render.invariant.1)
 
-pub layout-candidate-returns-then-not-render_token {𝓁} : layout-candidate-returns-then-not-render_token-goal {𝓁}
-layout-candidate-returns-then-not-render_token k =
+pub layout-candidate-returns-then-not-applied {𝓁} : layout-candidate-returns-then-not-applied-goal {𝓁}
+layout-candidate-returns-then-not-applied k =
     let nonempty : 0 < length k.render.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
     let o = k.args.options.now in
     let recurrence = render-step (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
         k.render.fuel k.render.state k.render.out k.render.source.now (omega only (k.if-fuel-ne0.is)) nonempty in
-    let model = k.next-kind.ensures.model in
-    let step = rw (← ap (λ x. x.0) model, ← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
-    let applied = rw k.if-not-render_token.is at k.render_token.ensures.value in
+    let step = rw (← k.render_unit-applied.ensures.model.0) at recurrence in
+    let applied = rw k.if-not-applied.is at k.render_unit-applied.ensures.model.1 in
     let abort = applied-abort (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
-        (k.render.fuel - 1) k.render.out k.next-kind.result.2.now _
-        k.borrow-render_token.new k.borrow-render_token-then-not-is_empty.new applied in
+        (k.render.fuel - 1) k.render.out k.render_unit-applied.result.1.now _
+        k.borrow-render_unit.new k.borrow-render_unit-then-not-is_empty.new applied in
     grind only (abort, step, k.render.invariant.1, k.new.ensures.value)
 
 pub layout-candidate-render-preserved {𝓁} : layout-candidate-render-preserved-goal {𝓁}
@@ -257,11 +260,71 @@ layout-candidate-render-preserved k =
     let o = k.args.options.now in
     let recurrence = render-step (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
         k.render.fuel k.render.state k.render.out k.render.source.now (omega only (k.if-fuel-ne0.is)) nonempty in
-    let model = k.next-kind.ensures.model in
-    let step = rw (← ap (λ x. x.0) model, ← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
-    let applied = rw k.if-not-render_token.is at k.render_token.ensures.value in
+    let step = rw (← k.render_unit-applied.ensures.model.0) at recurrence in
+    let applied = rw k.if-not-applied.is at k.render_unit-applied.ensures.model.1 in
     let continuation = applied-continue (2 ^ usize_bits - 1) o.remove_comments o.case o.spaces o.width
-        (k.render.fuel - 1) k.render.out k.next-kind.result.2.now _
-        k.borrow-render_token.new k.borrow-render_token-then-not-is_empty.new applied in
-    (omega only (k.fuel.is, k.render.invariant.0, k.next-kind.ensures.progress nonempty),
+        (k.render.fuel - 1) k.render.out k.render_unit-applied.result.1.now _
+        k.borrow-render_unit.new k.borrow-render_unit-then-not-is_empty.new applied in
+    (omega only (k.fuel.is, k.render.invariant.0, k.render_unit-applied.ensures.progress nonempty),
      grind only (continuation, step, k.render.invariant.1, k.fuel.is))
+
+pub layout-copy_extent-returns-then-copy_marker {𝓁} : layout-copy_extent-returns-then-copy_marker-goal {𝓁}
+layout-copy_extent-returns-then-copy_marker k =
+    let step = copy-extent-step k.args.source.now k.loop-index.line_start k.loop-index.index
+        (omega only (k.len.ensures.value, k.loop-index-test.is)) in
+    grind only (step, k.loop-index.invariant.1, k.at-first.ensures.value, k.at.ensures.value,
+        k.at-2.ensures.value, k.after.is, k.len-2.ensures.value, k.copy_marker.ensures.value,
+        k.if-copy_marker.is, k.len-then-copy_marker.ensures.value, k.min.ensures.value)
+
+pub layout-copy_extent-loop-index-preserved {𝓁} : layout-copy_extent-loop-index-preserved-goal {𝓁}
+layout-copy_extent-loop-index-preserved k =
+    let step = copy-extent-step k.args.source.now k.loop-index.line_start k.loop-index.index
+        (omega only (k.len.ensures.value, k.loop-index-test.is)) in
+    (omega only (k.index.is, k.len.ensures.value, k.loop-index-test.is),
+     grind only (step, k.loop-index.invariant.1, k.at-first.ensures.value, k.at.ensures.value,
+        k.at-2.ensures.value, k.after.is, k.len-2.ensures.value, k.copy_marker.ensures.value,
+        k.if-copy_marker.is, k.is_newline_byte-line_start.ensures.value, k.index.is))
+
+pub layout-copy_extent-returns {𝓁} : layout-copy_extent-returns-goal {𝓁}
+layout-copy_extent-returns k =
+    let done = copy-extent-done k.args.source.now k.loop-index.line_start k.loop-index.index
+        (omega only (k.len.ensures.value, k.loop-index-test.is)) in
+    grind only (done, k.loop-index.invariant.1)
+
+pub layout-copy_stdin-returns-then-eq {𝓁} : layout-copy_stdin-returns-then-eq-goal {𝓁}
+layout-copy_stdin-returns-then-eq k =
+    let nonempty : 0 < length k.scan.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let step = copy-stdin-step (2 ^ usize_bits - 1) k.scan.fuel k.scan.from k.scan.source.now
+        (omega only (k.if-fuel-ne0.is)) nonempty in
+    let actual = rw (← ap (λ x. x.1) k.significant-word_bytes.ensures.model) at step in
+    grind only (actual, k.scan.invariant.1, k.eq.ensures.value, k.if-eq.is)
+
+pub layout-copy_stdin-returns-then-from-in_words {𝓁} : layout-copy_stdin-returns-then-from-in_words-goal {𝓁}
+layout-copy_stdin-returns-then-from-in_words k =
+    let nonempty : 0 < length k.scan.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let step = copy-stdin-step (2 ^ usize_bits - 1) k.scan.fuel k.scan.from k.scan.source.now
+        (omega only (k.if-fuel-ne0.is)) nonempty in
+    let actual = rw (← ap (λ x. x.1) k.significant-word_bytes.ensures.model) at step in
+    grind only (actual, k.scan.invariant.1, k.eq.ensures.value, k.if-eq.is,
+      k.in_words.ensures.value, k.if-from-in_words.is)
+
+pub layout-copy_stdin-scan-preserved {𝓁} : layout-copy_stdin-scan-preserved-goal {𝓁}
+layout-copy_stdin-scan-preserved k =
+    let nonempty : 0 < length k.scan.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let step = copy-stdin-step (2 ^ usize_bits - 1) k.scan.fuel k.scan.from k.scan.source.now
+        (omega only (k.if-fuel-ne0.is)) nonempty in
+    let model = k.significant-word_bytes.ensures.model in
+    let actual = rw (← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at step in
+    (omega only (nonempty, k.scan.invariant.0, k.fuel.is, k.significant-word_bytes.ensures.progress nonempty),
+     grind only (actual, k.scan.invariant.1, k.eq.ensures.value, k.if-eq.is,
+      k.in_words.ensures.value, k.if-from-in_words.is, k.word-from.ensures.value, k.fuel.is))
+
+pub layout-copy_stdin-returns {𝓁} : layout-copy_stdin-returns-goal {𝓁}
+layout-copy_stdin-returns k =
+    let empty : length k.scan.source.now ≡ 0 =
+      elim k.not-then-fuel-ne0.branch [
+        inl way ↦ omega only (way.if-fuel-ne0.is, k.scan.invariant.0)
+      | inr way ↦ grind only (way.is_empty.ensures.value, way.if-not-is_empty.is)
+      ] in
+    let done = copy-stdin-empty (2 ^ usize_bits - 1) k.scan.fuel k.scan.from in
+    grind only (rw ((length-eq-zero_iff k.scan.source.now).0 empty) at k.scan.invariant.1, done)

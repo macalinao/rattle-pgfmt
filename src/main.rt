@@ -24,6 +24,7 @@ enum Mode {
     Format,
     Tokens,
     Reassemble,
+    GuardStatus,
 }
 
 #[unconfined]
@@ -53,6 +54,8 @@ fn options() -> Option<(layout::Options, Mode)> {
             mode = Mode::Tokens;
         } else if arg == b"--reassemble" {
             mode = Mode::Reassemble;
+        } else if arg == b"--guard-status" {
+            mode = Mode::GuardStatus;
         } else if arg != b"-" {
             return None;
         }
@@ -71,6 +74,13 @@ fn main() -> u8 {
         return 1;
     }
     let output = match mode {
+        Mode::GuardStatus => {
+            return if io::stdout().write_all(layout::guard_status(input.as_slice(), &options)).is_ok() {
+                0
+            } else {
+                1
+            };
+        }
         Mode::Format => layout::format(input.as_slice(), &options),
         Mode::Tokens => layout::signature(input.as_slice(), options.remove_comments, options.case),
         Mode::Reassemble => lex::reassemble(input.as_slice()),

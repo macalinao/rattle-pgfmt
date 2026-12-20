@@ -97,7 +97,11 @@ def compare_case(case, formatter, reference, timeout):
         after, _ = run([*formatter, "--tokens"], ours[0], timeout)
     ours[1]["lexer round trip"] = reconstructed == source
     ours[1]["native tokens match"] = before is not None and before == after
-    return group, path, original is not None, parsed, ours, theirs
+    guard, guard_error = run([*formatter, "--guard-status"], source, timeout)
+    status = guard.decode("ascii", errors="replace").strip() if guard is not None else None
+    if status not in {"accepted", "passthrough", "token-mismatch", "unstable-proposal"}:
+        status = f"diagnostic failed ({guard_error or 'invalid response'})"
+    return group, path, original is not None, parsed, ours, theirs, status
 
 
 def main():
@@ -108,6 +112,8 @@ def main():
     parser.add_argument("--migrations", required=True, type=Path)
     parser.add_argument("--timeout", default=20, type=float)
     parser.add_argument("--jobs", default=4, type=int)
+    parser.add_argument("--require-accepted", action="store_true",
+                        help="fail if the guard rejects a scanner-accepted public fixture")
     parser.add_argument("--names", action="store_true", help="show local fixture names")
     parser.add_argument(
         "--diff", action="store_true",
@@ -129,13 +135,21 @@ def main():
 
     worker = partial(compare_case, formatter=formatter, reference=reference, timeout=args.timeout)
     with ThreadPoolExecutor(max_workers=args.jobs) as executor:
-        for group, path, scanned, parsed, ours_result, theirs_result in executor.map(
+        for group, path, scanned, parsed, ours_result, theirs_result, status in executor.map(
             worker, corpus(args.upstream, args.migrations)
         ):
             count = counts.setdefault(group, Counter())
             count["inputs"] += 1
             count["input scans"] += scanned
             count["input parses"] += parsed
+            count[f"guard: {status}"] += 1
+            if scanned:
+                count[f"scannable guard: {status}"] += 1
+            if status != "accepted" and group == "pgFormatter":
+                relative = path.relative_to(args.upstream)
+                print(f"Guard fallback {relative} (scanner {'accepted' if scanned else 'rejected'}): {status}")
+                failed |= args.require_accepted and scanned
+            failed |= status.startswith("diagnostic failed")
             ours, ours_checks, ours_error = ours_result
             theirs, their_checks, their_error = theirs_result
             for name, checks in (("rattle", ours_checks), ("pg_format", their_checks)):

@@ -1,0 +1,75 @@
+from Prim.Native.Nat use ℕ, min, suc, zero, ◌-◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.pgfmt.specs.Lookahead use first_token
+from Rattle.pgfmt.specs.Words use any_word, bytes_equal, same_word
+from text.TextBytes use bytes
+from Rattle.pgfmt.specs.Lexical use byte_at
+from native.Bool use eqb
+from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_or-drop, length, length-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub newline_byte : ℕ → Bool
+newline_byte c = eqb c 10 || eqb c 13
+
+abbrev pub copy_marker : Bool → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+copy_marker line_start first second third index total =
+    line_start && eqb first 92 && eqb second 46 && (eqb (index + 2) total || newline_byte third)
+
+abbrev scan_copy : ℕ → Bool → ℕ → List ℕ → ℕ × Bool
+scan_copy _ _ i [] = (i, false)
+scan_copy total start i (b ∷ bs) =
+    cond (copy_marker start b (byte_at bs 0) (byte_at bs 1) i total)
+      (min (i + 2) total, true) (scan_copy total (newline_byte b) (i + 1) bs)
+
+unfoldable pub copy_extent : List ℕ → Bool → ℕ → ℕ × Bool
+copy_extent bytes start i = scan_copy (length bytes) start i (drop i bytes)
+
+pub copy-extent-done :
+    (bytes : List ℕ) (start : Bool) (i : ℕ) → length bytes ≤ i → copy_extent bytes start i ≡ (i, false)
+unfolding copy_extent
+copy-extent-done bytes start i bound = rw (drop_of_length-le bytes {i = i} bound) refl
+
+pub copy-extent-step :
+    (bytes : List ℕ) (start : Bool) (i : ℕ) → i < length bytes
+    → copy_extent bytes start i ≡
+      cond (copy_marker start (byte_at bytes i) (byte_at bytes (i + 1)) (byte_at bytes (i + 2)) i (length bytes))
+        (min (i + 2) (length bytes), true) (copy_extent bytes (newline_byte (byte_at bytes i)) (i + 1))
+unfolding copy_extent
+copy-extent-step bytes start i fits =
+    let one : i + 1 ≡ suc i = omega in
+    let front = drop-eq-get_or-cons bytes i 0 fits in
+    let next : byte_at (drop (suc i) bytes) 0 ≡ byte_at bytes (suc i) =
+      get_or-drop (suc i) bytes 0 0 ∙ ap (λ n. byte_at bytes n) omega in
+    let following : byte_at (drop (suc i) bytes) 1 ≡ byte_at bytes (i + 2) =
+      get_or-drop (suc i) bytes 1 0 ∙ ap (λ n. byte_at bytes n) omega in
+    rw (front, one, next, following) refl
+
+
+unfoldable pub copy_stdin : ℕ → ℕ → Bool → List ℕ → Bool
+copy_stdin _ zero _ _ = false
+copy_stdin _ (suc _) _ [] = false
+copy_stdin cap (suc fuel) from (b ∷ bs) =
+    let next = first_token cap true (length (b ∷ bs)) (b ∷ bs) in
+    cond (bytes_equal next.1 (bytes ";")) false
+      (cond (from && any_word next.1 [ bytes "stdin", bytes "pstdin" ]) true
+         (copy_stdin cap fuel (same_word next.1 (bytes "from")) next.2))
+
+pub copy-stdin-empty :
+    (cap fuel : ℕ) (from : Bool) → copy_stdin cap fuel from [] ≡ false
+unfolding copy_stdin
+copy-stdin-empty _ zero _ = refl
+copy-stdin-empty _ (suc _) _ = refl
+
+pub copy-stdin-step :
+    (cap fuel : ℕ) (from : Bool) (source : List ℕ) → 0 < fuel → 0 < length source
+    → let next = first_token cap true (length source) source in
+      copy_stdin cap fuel from source ≡
+        cond (bytes_equal next.1 (bytes ";")) false
+          (cond (from && any_word next.1 [ bytes "stdin", bytes "pstdin" ]) true
+             (copy_stdin cap (fuel - 1) (same_word next.1 (bytes "from")) next.2))
+unfolding copy_stdin
+copy-stdin-step _ zero _ _ positive _ = absurd (omega positive)
+copy-stdin-step _ (suc _) _ [] _ nonempty = absurd (omega nonempty)
+copy-stdin-step _ (suc fuel) _ (_ ∷ _) _ _ =
+    let previous : suc fuel - 1 ≡ fuel = omega in rw previous refl
