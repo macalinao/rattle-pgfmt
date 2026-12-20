@@ -112,16 +112,16 @@ tokens verbatim.
 - [Token signatures](src/layout.rt#L165) exactly encode
   the concrete lexer model's significant tokens. [Token framing](specs/Tokens.antt#L40)
   proves that equal signatures have identical kinds, spellings, and boundaries.
-- [Formatter contract](src/layout.rt#L1351) proves both cases. Outer tokens
+- [Formatter contract](src/layout.rt#L1392) proves both cases. Outer tokens
   retain their ordered projection, including exact dollar tags and opaque
   literals. Recognized routine bodies retain the same inner token stream.
   The outer projection ignores whitespace, includes exact comment bytes by
   default, and folds unquoted ASCII words when case conversion is enabled.
   The inner projection always preserves comments and case.
 
-The [renderer contract](src/layout.rt#L1311) proves that
+The [renderer contract](src/layout.rt#L1352) proves that
 the executable proposal implements the AnTT layout model. The
-[publication guard](src/layout.rt#L1275) proves the exact
+[publication guard](src/layout.rt#L1316) proves the exact
 acceptance decision, including the token comparison and second proposed
 layout. The [idempotence theorem](specs/Formatter.antt#L59) applies
 to that model. The public formatter contract proves that its bytes equal the
@@ -130,7 +130,7 @@ Together those clauses give byte-for-byte idempotence for two concrete calls.
 
 The corpus checked idempotence on all 692 inputs. The independent PostgreSQL
 scanner verified preservation on all 684 inputs it could scan, and the guard
-accepted every one of them. Rattle was preferred or tied on 33 of 40 pairs in
+accepted every one of them. Rattle was preferred or tied on 35 of 40 pairs in
 the latest readability sample, with a target of 36. See the
 [scorecard](SCORECARD.md) for comparative results and remaining layout gaps.
 

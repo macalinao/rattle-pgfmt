@@ -25,13 +25,13 @@ in legacy-encoded fixtures. The strict parser requires UTF-8.
 | Rattle output accepted by the strict parser | 208 | 323 |
 | pg_format output accepted by the strict parser | 200 | 323 |
 | Rattle byte-identical second pass | 369 | 323 |
-| pg_format byte-identical second pass | 316 | 323 |
-| Rattle stable, pg_format changes on successful rerun | 44 | 0 |
+| pg_format byte-identical second pass | 317 | 323 |
+| Rattle stable, pg_format changes on successful rerun | 43 | 0 |
 | Rattle output unchanged from input | 2 | 0 |
-| Outputs byte-identical to each other | 18 | 114 |
-| Outputs differ | 342 | 209 |
+| Outputs byte-identical to each other | 19 | 114 |
+| Outputs differ | 341 | 209 |
 | Rattle invocation failures | 0 | 0 |
-| pg_format invocation failures | 10 | 0 |
+| pg_format invocation failures | 9 | 0 |
 
 All 531 strictly parseable inputs remained parseable. The previous layout
 had 137 actual guard fallbacks on the 361 scanner-accepted fixtures
@@ -1023,6 +1023,105 @@ comment indentation, and nested statements in an unqualified DO body.
 +SELECT DISTINCT ON (coalesce(t.k, t.j), t.options[1])
 +    t.k,
      max(x.n)
+```
+
+## Signed arguments, ranges and grouping sets
+
+Unary numeric signs stay next to their operands, including inside function
+calls. BETWEEN keeps its range separator on the same line while subsequent
+Boolean conditions still break. GROUPING SETS gives each nested set a
+separate line.
+
+The checked build and the 692 native lexer, token and idempotence checks
+passed. All 361 scanner-accepted public fixtures and 323 scanner-accepted
+migration inputs passed the guard. All 531 strict input parses were
+preserved. The two scanner-rejected guard fallbacks above still apply.
+
+The fresh sample scored **35 of 40** (23 Rattle preferences and 12 ties).
+All older seeds were regenerated with the order seeds below. The reviewer
+revisited structurally changed former losses and carried forward other
+votes, so only the fresh sample was rated in full. The previous fresh
+sample rose from 33 to 37 in that targeted re-review.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 821900 | 35 | 12 | 24 | 3 | 1 | 36 |
+| 20261221 | 821901 | 33 | 18 | 16 | 5 | 1 | 34 |
+| 20261222 | 821902 | 31 | 14 | 18 | 7 | 1 | 32 |
+| 20261223 | 821903 | 36 | 21 | 16 | 2 | 1 | 37 |
+| 20261224 | 821904 | 36 | 20 | 16 | 4 | 0 | 36 |
+| 20261225 | 821905 | 33 | 15 | 21 | 4 | 0 | 36 |
+| 20261226 | 821906 | 37 | 16 | 21 | 2 | 1 | 37 |
+| 20261227 | 821907 | 38 | 23 | 15 | 1 | 1 | 38 |
+| 20261228 | 821908 | 37 | 24 | 13 | 1 | 2 | 37 |
+| 20261229 | 821909 | 39 | 20 | 19 | 1 | 0 | 39 |
+| 20261230 | 821910 | 33 | 23 | 14 | 3 | 0 | 37 |
+| 20261231 | 821911 | — | 23 | 12 | 5 | 0 | 35 |
+
+The paired speed check measured 1.550 ms fixture median and 3.495 MiB/s
+throughput, against 1.447 ms and 3.925 MiB/s for the saved speed baseline.
+The 1 MiB input took 0.396 s against 0.390 s in the same session.
+
+Run the trial command above with these seeds for the masked pairs and
+unified diffs. The fresh sample decisions follow.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `oidjoins.sql` | pg_format | Makes the nested operations inside the DO block easier to follow |
+| 2 | `opr_sanity.sql` | tie | Both keep the predicate coherent with different breaks in parenthesized terms |
+| 3 | `ex79.sql` | Rattle | MERGE conditions, policy clauses and CTE scopes are clearly marked |
+| 4 | `amutils.sql` | Rattle | Separates rows in the derived VALUES relation |
+| 5 | `varchar.sql` | Rattle | Compact calls keep the type examples easy to read |
+| 6 | `numeric_big.sql` | Rattle | CTE aliases stay together and the VALUES boundary is visible |
+| 7 | `constraints.sql` | Rattle | Keeps psql commands distinct and table changes easy to find |
+| 8 | `ex38.sql` | tie | Both separate trigger timing, conditions and actions |
+| 9 | `predicate.sql` | Rattle | Compact EXPLAIN stays with each test query |
+| 10 | `insert_conflict.sql` | tie | Both separate conflict assignments and table columns |
+| 11 | `explain.sql` | Rattle | Keeps function calls and routine declarations together |
+| 12 | `errors.sql` | tie | Comparable command-error fixtures |
+| 13 | `async.sql` | tie | Equivalent call layout apart from a space |
+| 14 | `select_parallel.sql` | Rattle | Keeps short calls and test comments together |
+| 15 | `ex123.sql` | Rattle | Keeps literal columns and comments recognizable |
+| 16 | `ex117.sql` | Rattle | Preserves readable operators and quoted expressions |
+| 17 | `ex4.sql` | tie | Equivalent predicate layout |
+| 18 | `misc_sanity.sql` | tie | Equivalent statement structure |
+| 19 | `psql_pipeline.sql` | Rattle | Keeps psql protocol directives distinct from SQL |
+| 20 | `ex125.sql` | Rattle | Indents the nested projections under their query |
+| 21 | `enum.sql` | Rattle | Groups enum members and separates ALTER actions |
+| 22 | `ex13.sql` | Rattle | Keeps the CTE alias list compact and action boundaries visible |
+| 23 | `foreign_key.sql` | pg_format | Keeps MATCH FULL and its reference coherent |
+| 24 | `compression_pglz.sql` | Rattle | Preserves psql setup and SQL statement boundaries |
+| 25 | `ex110.sql` | tie | Both keep the nested queries and routine header clear |
+| 26 | `geometry.sql` | Rattle | Keeps the custom operator together in the predicate |
+| 27 | `ex17.sql` | tie | Both make declarations and table actions distinct |
+| 28 | `alter_table.sql` | tie | Both make ALTER actions and boundaries clear |
+| 29 | `transactions.sql` | Rattle | Keeps escaped psql commands and SQL annotations coherent |
+| 30 | `init_privs.sql` | tie | Equivalent privilege statement layout |
+| 31 | `jsonpath.sql` | Rattle | Keeps JSONPath literals and calls visually compact |
+| 32 | `sqljson_queryfuncs.sql` | Rattle | Does not split JSON RETURNING from its call |
+| 33 | `psql_crosstab.sql` | pg_format | Breaks up the long VALUES data source |
+| 34 | `boolean.sql` | Rattle | Keeps test annotations next to their expressions |
+| 35 | `ex3.sql` | pg_format | The cursor query is distinct from the procedural header |
+| 36 | `planner_est.sql` | Rattle | Keeps routine attributes separate and SQL calls compact |
+| 37 | `int8.sql` | Rattle | Keeps inline numeric test annotations and compact calls |
+| 38 | `combocid.sql` | pg_format | Separates locking clauses from the predicate |
+| 39 | `ex60.sql` | Rattle | Operator names and operands retain recognizable boundaries |
+| 40 | `sequence.sql` | tie | Both make sequence actions readable with different line-break choices |
+
+The five fresh losses concern an unqualified DO body (`oidjoins.sql`),
+MATCH FULL broken like a join (`foreign_key.sql`), a long VALUES source
+(`psql_crosstab.sql`), an OPEN cursor query inside PL/pgSQL (`ex3.sql`), and
+a trailing row-lock clause (`combocid.sql`).
+
+```diff
+-    abs(- 1),
++    abs(-1),
+     a - 2
+ WHERE
+-    a BETWEEN - 3
+-    AND + 5
++    a BETWEEN -3 AND +5
+     AND enabled;
 ```
 
 ## Representative diffs
