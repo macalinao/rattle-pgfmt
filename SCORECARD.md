@@ -28,8 +28,8 @@ in legacy-encoded fixtures. The strict parser requires UTF-8.
 | pg_format byte-identical second pass | 317 | 323 |
 | Rattle stable, pg_format changes on successful rerun | 43 | 0 |
 | Rattle output unchanged from input | 2 | 0 |
-| Outputs byte-identical to each other | 15 | 73 |
-| Outputs differ | 345 | 250 |
+| Outputs byte-identical to each other | 15 | 76 |
+| Outputs differ | 345 | 247 |
 | Rattle invocation failures | 0 | 0 |
 | pg_format invocation failures | 9 | 0 |
 
@@ -101,6 +101,12 @@ alternating benchmark it measured 1.176 ms median, 14.186 ms p95,
 3.975 MiB/s, and 0.347 s on 1 MiB. The paired baseline measured 1.237 ms,
 14.682 ms, 4.047 MiB/s and 0.364 s. The 1 MiB result is also within 2× of
 the historical 0.296 s.
+
+The cursor, rule, and multi-target command revision measured 1.543 ms
+median, 16.101 ms p95, 3.437 MiB/s, and 0.405 s median on 1 MiB. The
+alternating baseline measured 1.522 ms, 15.312 ms, 3.525 MiB/s and 0.391 s.
+The large input took 1.04× the paired baseline time and 1.37× the historical
+0.296 s.
 
 A cold checked Bazel build with Bazel and external repositories already
 provisioned took 391.4 seconds and ran 59 actions. The following warm
@@ -834,6 +840,94 @@ opaque.
 +    'green',
 +    'blue'
 +);
+```
+
+## Cursor, rule and multi-target commands
+
+FETCH and MOVE keep their cursor source together. Long TRUNCATE target
+lists wrap. CREATE TABLE AS WITH gives the query a separate line, and
+the first DELETE after a leading comment keeps DELETE FROM together.
+Foreign table partition bounds use the regular partition layout. An
+embedded rule action is indented separately from DO ALSO or DO INSTEAD.
+
+The checked build and corpus rerun recorded zero fallback on all 684
+scanner-accepted inputs and preserved all 531 strict PostgreSQL parses.
+All 692 native token, reassembly and idempotence checks passed.
+
+The fresh sample reached **35 of 40**, with 19 Rattle preferences, 16 ties
+and five pg_format preferences. No pair was unavailable. Two saved
+samples exceeded 36, while one fell from 36 to 35.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 821700 | 32 | 12 | 22 | 5 | 1 | 34 |
+| 20261221 | 821701 | 28 | 17 | 14 | 8 | 1 | 31 |
+| 20261222 | 821702 | 30 | 17 | 14 | 8 | 1 | 31 |
+| 20261223 | 821703 | 36 | 20 | 15 | 4 | 1 | 35 |
+| 20261224 | 821704 | 34 | 20 | 15 | 5 | 0 | 35 |
+| 20261225 | 821705 | 31 | 20 | 13 | 7 | 0 | 33 |
+| 20261226 | 821706 | 32 | 16 | 19 | 4 | 1 | 35 |
+| 20261227 | 821707 | 37 | 23 | 15 | 1 | 1 | 38 |
+| 20261228 | 821708 | 32 | 24 | 13 | 1 | 2 | 37 |
+| 20261229 | 821709 | — | 19 | 16 | 5 | 0 | 35 |
+
+The reviewer re-rated changed layouts and carried forward unchanged
+layouts. The trial command reproduces all side-by-side outputs and
+unified diffs.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `ex87.sql` | Rattle | Keeps join targets aligned with their nested query |
+| 2 | `ex77.sql` | tie | Both indent policy subqueries and separate operations |
+| 3 | `macaddr.sql` | Rattle | Keeps network test annotations alongside their expressions |
+| 4 | `select_implicit.sql` | pg_format | Keeps simple COUNT expressions compact |
+| 5 | `init_privs.sql` | pg_format | Visibly separates grant options from the privilege keyword |
+| 6 | `ex101.sql` | Rattle | Keeps nested aggregate clauses at a consistent depth |
+| 7 | `insert_conflict.sql` | tie | Both separate the conflict assignments and table definitions |
+| 8 | `ex65.sql` | tie | Equivalent statement structure |
+| 9 | `ex30.sql` | tie | One has clearer nested predicates and the other clearer ALTER actions |
+| 10 | `equivclass.sql` | Rattle | Keeps routine attributes and short EXPLAIN statements distinct |
+| 11 | `btree_index.sql` | Rattle | Keeps psql setup directives distinct from SQL |
+| 12 | `ex126.sql` | Rattle | Separates default-value inserts and the CTE query |
+| 13 | `ex11.sql` | Rattle | Keeps Unicode literal syntax recognizable |
+| 14 | `indirect_toast.sql` | Rattle | Keeps psql directives and the trigger event list coherent |
+| 15 | `ex34.sql` | tie | Window and aggregate expressions have comparable scope |
+| 16 | `compression.sql` | Rattle | Keeps inline test annotations and compact compression calls |
+| 17 | `ex84.sql` | tie | Equivalent qualified-name layout |
+| 18 | `create_function_c.sql` | Rattle | Keeps psql commands separate and routine attributes coherent |
+| 19 | `ex52.sql` | tie | Both make the composite, function and trigger boundaries visible |
+| 20 | `sqljson.sql` | Rattle | Does not split JSON aggregate syntax into separate SQL clauses |
+| 21 | `xmlmap.sql` | tie | Cursor queries are visibly nested in both versions |
+| 22 | `inet.sql` | tie | One keeps nested calls tight and the other keeps signed arguments together |
+| 23 | `ex83.sql` | Rattle | The quoted query and nested calls keep recognizable boundaries |
+| 24 | `stats_ext.sql` | tie | One has a clearer statistics command and the other compact routine parameters |
+| 25 | `tsrf.sql` | pg_format | Keeps DISTINCT ON apart from the projection |
+| 26 | `pg_dependencies.sql` | tie | Function-call spacing differs while both keep the argument list clear |
+| 27 | `ex18.sql` | tie | Comparable join and predicate layout |
+| 28 | `ex32.sql` | pg_format | Visibly separates the foreign key relation and columns |
+| 29 | `create_role.sql` | tie | Both keep connection limits coherent, with different long-list breaks |
+| 30 | `ex68.sql` | Rattle | Indents CREATE SCHEMA objects and keeps comments with their SQL |
+| 31 | `security_label.sql` | Rattle | Keeps inline failure annotations near their commands |
+| 32 | `ex50.sql` | tie | Both indent declarations and make the loop logic visible |
+| 33 | `window.sql` | tie | Window clauses and their queries are clear in both |
+| 34 | `temp.sql` | pg_format | Nested DO statements and cleanup are easier to follow |
+| 35 | `ex124.sql` | Rattle | Keeps complex dollar-quoted expressions recognizable |
+| 36 | `uuid.sql` | Rattle | Keeps short UUID calls and INSERT boundaries clear |
+| 37 | `copyselect.sql` | Rattle | Indents the COPY destination and retains psql script boundaries |
+| 38 | `ex26.sql` | tie | Prepared statements have comparably distinct SQL clauses |
+| 39 | `vacuum_parallel.sql` | Rattle | Keeps storage options with the table and EXPLAIN-like options compact |
+| 40 | `join_hash.sql` | Rattle | Compact EXPLAIN keeps observations next to the queries |
+
+On the fresh sample, pg_format's advantages were compact COUNT arguments,
+spacing of GRANT column lists and foreign key references, breaks after
+DISTINCT ON keys, and layout in unqualified DO. The language-binding rule
+keeps unqualified DO opaque.
+
+```diff
+-FETCH FIRST
+-FROM
+-    report_items;
++FETCH FIRST FROM report_items;
 ```
 
 ## Representative diffs
