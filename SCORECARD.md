@@ -25,13 +25,13 @@ in legacy-encoded fixtures. The strict parser requires UTF-8.
 | Rattle output accepted by the strict parser | 208 | 323 |
 | pg_format output accepted by the strict parser | 200 | 323 |
 | Rattle byte-identical second pass | 369 | 323 |
-| pg_format byte-identical second pass | 317 | 323 |
-| Rattle stable, pg_format changes on successful rerun | 43 | 0 |
+| pg_format byte-identical second pass | 316 | 323 |
+| Rattle stable, pg_format changes on successful rerun | 44 | 0 |
 | Rattle output unchanged from input | 2 | 0 |
-| Outputs byte-identical to each other | 15 | 76 |
-| Outputs differ | 345 | 247 |
+| Outputs byte-identical to each other | 18 | 114 |
+| Outputs differ | 342 | 209 |
 | Rattle invocation failures | 0 | 0 |
-| pg_format invocation failures | 9 | 0 |
+| pg_format invocation failures | 10 | 0 |
 
 All 531 strictly parseable inputs remained parseable. The previous layout
 had 137 actual guard fallbacks on the 361 scanner-accepted fixtures
@@ -107,6 +107,13 @@ median, 16.101 ms p95, 3.437 MiB/s, and 0.405 s median on 1 MiB. The
 alternating baseline measured 1.522 ms, 15.312 ms, 3.525 MiB/s and 0.391 s.
 The large input took 1.04× the paired baseline time and 1.37× the historical
 0.296 s.
+
+During the SELECT projection revision's first paired run, the baseline
+also slowed to 0.996 s on 1 MiB and the candidate took 0.811 s. The rerun
+measured 1.812 ms median, 20.774 ms p95, 2.733 MiB/s and 0.380 s median on
+1 MiB. Its alternating baseline measured 1.816 ms, 18.846 ms,
+2.899 MiB/s and 0.397 s. The rerun was within 2× of the historical large
+input timing.
 
 A cold checked Bazel build with Bazel and external repositories already
 provisioned took 391.4 seconds and ran 59 actions. The following warm
@@ -928,6 +935,94 @@ keeps unqualified DO opaque.
 -FROM
 -    report_items;
 +FETCH FIRST FROM report_items;
+```
+
+## SELECT projections and relation column lists
+
+CREATE TABLE AS keeps expression parentheses inline, so compact calls such
+as COUNT stay compact. Keys in DISTINCT ON are separated from the SELECT
+projection, even when a key contains its own function call or subscript.
+GRANT privilege column lists and foreign key reference lists have a
+space before the opening parenthesis.
+
+The checked build and all 692 runtime checks passed again. The guard
+accepted all 361 public and 323 migration scanner-accepted inputs. The
+same two scanner-rejected fixtures were the only fallbacks. All 531
+strictly parseable inputs remained parseable.
+
+The new revision reached **39 of 40** on the preceding sample after
+re-rating four former losses. The fresh seed scored **33 of 40** (19
+Rattle preferences and 14 ties). The saved samples all held or improved.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 821800 | 34 | 12 | 23 | 4 | 1 | 35 |
+| 20261221 | 821801 | 31 | 17 | 16 | 6 | 1 | 33 |
+| 20261222 | 821802 | 31 | 17 | 14 | 8 | 1 | 31 |
+| 20261223 | 821803 | 35 | 20 | 16 | 3 | 1 | 36 |
+| 20261224 | 821804 | 35 | 20 | 16 | 4 | 0 | 36 |
+| 20261225 | 821805 | 33 | 13 | 20 | 7 | 0 | 33 |
+| 20261226 | 821806 | 35 | 16 | 21 | 2 | 1 | 37 |
+| 20261227 | 821807 | 38 | 23 | 15 | 1 | 1 | 38 |
+| 20261228 | 821808 | 37 | 24 | 13 | 1 | 2 | 37 |
+| 20261229 | 821809 | 35 | 20 | 19 | 1 | 0 | 39 |
+| 20261230 | 821810 | — | 19 | 14 | 7 | 0 | 33 |
+
+Run the trial command above with these seeds for the complete side-by-side
+output and diffs. The reviewer carried forward unchanged layouts.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `int2.sql` | Rattle | Compact calls and aligned predicates keep numeric checks easy to read |
+| 2 | `ex31.sql` | tie | One aligns routine attributes and the other keeps the ALTER ROUTINE attribute together |
+| 3 | `ex28.sql` | Rattle | Routine attributes and the WHERE condition have visible boundaries |
+| 4 | `ex94.sql` | pg_format | Quoted names and spaces in literal examples stay recognizable |
+| 5 | `mvcc.sql` | pg_format | Nested procedural test and SQL boundaries are clearer |
+| 6 | `ex87.sql` | Rattle | Keeps join targets aligned with their nested query |
+| 7 | `hash_part.sql` | Rattle | Short partition expressions keep their function calls together |
+| 8 | `xid.sql` | Rattle | Keeps nested snapshot calls compact |
+| 9 | `ex23.sql` | tie | Equivalent statement structure |
+| 10 | `int4.sql` | pg_format | Keeps negative signs beside their type-conversion arguments |
+| 11 | `ex20.sql` | tie | Comparable join and predicate layout |
+| 12 | `delete.sql` | tie | Equivalent DELETE and column structure |
+| 13 | `macaddr.sql` | Rattle | Keeps network test annotations next to their expressions |
+| 14 | `reloptions.sql` | tie | Both group storage options, with different choices about the closing parenthesis |
+| 15 | `ex26.sql` | tie | Prepared statements have comparably distinct SQL clauses |
+| 16 | `ex46.sql` | tie | Both separate window clauses and CTE queries coherently |
+| 17 | `select_distinct.sql` | Rattle | Keeps EXPLAIN short while marking DISTINCT query boundaries |
+| 18 | `ex72.sql` | tie | Both keep SET search_path FROM CURRENT together |
+| 19 | `object_address.sql` | Rattle | Keeps psql output controls distinct from the SQL script |
+| 20 | `regproc.sql` | Rattle | Keeps compact calls with quoted type names readable |
+| 21 | `type_sanity.sql` | Rattle | Keeps the prelude and nested conditions readable |
+| 22 | `ex74.sql` | Rattle | Sets the end of the CTE apart from INSERT |
+| 23 | `pg_lsn.sql` | Rattle | Keeps short EXPLAIN and inline annotations near their SQL |
+| 24 | `ex82.sql` | tie | Both make the nested query and Boolean conditions readable |
+| 25 | `ex1.sql` | pg_format | Multiline comments have coherent internal indentation |
+| 26 | `txid.sql` | Rattle | Keeps short calls and their inline annotations together |
+| 27 | `sanity_check.sql` | tie | Comparable statement structure |
+| 28 | `select_implicit.sql` | tie | Comparable statement structure |
+| 29 | `jsonpath_encoding.sql` | Rattle | Keeps short predicates and trailing annotations together |
+| 30 | `brin_bloom.sql` | Rattle | Compact EXPLAIN leaves the index test and queries easy to find |
+| 31 | `cluster.sql` | Rattle | Keeps USING with CLUSTER and separates the foreign partition commands |
+| 32 | `date.sql` | pg_format | Keeps BETWEEN ranges and signs in their expressions |
+| 33 | `timestamp.sql` | pg_format | Keeps signed timestamp arguments together |
+| 34 | `polymorphism.sql` | Rattle | Keeps nested calls compact and routines structured |
+| 35 | `subselect.sql` | tie | Both separate the DISTINCT projection inside its query |
+| 36 | `dbsize.sql` | tie | Different choices about signed arguments and compact calls |
+| 37 | `ex120.sql` | pg_format | Separates grouped SETS and ROLLUP expressions |
+| 38 | `path.sql` | Rattle | Keeps geometry annotations beside their input |
+| 39 | `ex44.sql` | tie | Both give nested conditions recognizable boundaries |
+| 40 | `create_index_spgist.sql` | Rattle | Keeps operator names and their operands coherent |
+
+Signed numeric arguments, BETWEEN, and nested grouping sets account for
+four fresh losses. Other losses concern raw quoted content, multiline
+comment indentation, and nested statements in an unqualified DO body.
+
+```diff
+-SELECT DISTINCT ON (coalesce(t.k, t.j), t.options[1]) t.k,
++SELECT DISTINCT ON (coalesce(t.k, t.j), t.options[1])
++    t.k,
+     max(x.n)
 ```
 
 ## Representative diffs
