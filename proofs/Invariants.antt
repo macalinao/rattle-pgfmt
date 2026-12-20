@@ -1,7 +1,9 @@
-from RattleGenerated.Prelude use ThisTarget, length, ◌++◌, ◌≡◌
+from RattleGenerated.Prelude use ThisTarget, length, ◌++◌, ◌≡◌, ◌≤◌, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.pgfmt.crate.given use lex-append-given, lex-reassemble-given
+from Rattle.pgfmt.crate.given use
+    layout-candidate-given, layout-multiple_rows-given, layout-signature-given,
+    layout-significant-given, lex-append-given, lex-reassemble-given
 
 abbrev pub lex-append {𝓁} : lex-append-given {𝓁, _}
 lex-append = record {
@@ -12,4 +14,30 @@ abbrev pub lex-reassemble {𝓁} : lex-reassemble-given {𝓁, _}
 lex-reassemble = record {
   loop-remaining = λ now. now.out ++ now.remaining.now ≡ now.args.remaining.now;
   loop-remaining-measure = λ now. length now.remaining;
+}
+
+abbrev pub layout-significant {𝓁} : layout-significant-given {𝓁, _}
+layout-significant = record {
+  loop-source = λ now. length now.source.now ≤ length now.args.source.now;
+  loop-source-measure = λ now. length now.source;
+}
+
+abbrev pub layout-signature {𝓁} : layout-signature-given {𝓁, _}
+layout-signature = record {
+  loop-byte = λ _. ⊤;
+  loop-byte-measure = λ now. length now.byte-iterator;
+  loop-source = λ _. ⊤;
+  loop-source-measure = λ now. length now.source;
+}
+
+abbrev pub layout-multiple_rows {𝓁} : layout-multiple_rows-given {𝓁, _}
+layout-multiple_rows = record {
+  loop-source = λ _. ⊤;
+  loop-source-measure = λ now. length now.source;
+}
+
+abbrev pub layout-candidate {𝓁} : layout-candidate-given {𝓁, _}
+layout-candidate = record {
+  loop-source = λ _. ⊤;
+  loop-source-measure = λ now. length now.source;
 }

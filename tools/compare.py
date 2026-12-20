@@ -3,7 +3,9 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import difflib
+from functools import partial
 from pathlib import Path
 import subprocess
 
@@ -42,13 +44,16 @@ def run(command, source, timeout):
 
 def tokens(source):
     try:
-        text = source.decode("utf-8")
+        text, encoding = source.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        text, encoding = source.decode("latin-1"), "latin-1"
+    try:
         result = []
         for token in scan(text):
             spelling = text[token.start : token.end + 1]
             if token.kind != "NO_KEYWORD":
                 spelling = spelling.lower()
-            result.append((token.name, spelling))
+            result.append((token.name, spelling.encode(encoding)))
         return result
     except (ParseError, ValueError):
         return None
@@ -71,10 +76,28 @@ def measure(command, source, original, timeout):
     return output, {
         "output parses": parses(output),
         "output scans": observed is not None,
+        "unchanged from input": output == source,
         "tokens match": original is not None and observed == original,
         "byte-identical second pass": rerun == output,
         "failure": second_error is not None,
     }, second_error
+
+
+def compare_case(case, formatter, reference, timeout):
+    group, path = case
+    source = path.read_bytes()
+    original = tokens(source)
+    parsed = parses(source)
+    ours = measure(formatter, source, original, timeout)
+    theirs = measure(reference, source, original, timeout)
+    reconstructed, _ = run([*formatter, "--reassemble"], source, timeout)
+    before, _ = run([*formatter, "--tokens"], source, timeout)
+    after = None
+    if ours[0] is not None:
+        after, _ = run([*formatter, "--tokens"], ours[0], timeout)
+    ours[1]["lexer round trip"] = reconstructed == source
+    ours[1]["native tokens match"] = before is not None and before == after
+    return group, path, original is not None, parsed, ours, theirs
 
 
 def main():
@@ -84,12 +107,15 @@ def main():
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--migrations", required=True, type=Path)
     parser.add_argument("--timeout", default=20, type=float)
+    parser.add_argument("--jobs", default=4, type=int)
     parser.add_argument("--names", action="store_true", help="show local fixture names")
     parser.add_argument(
         "--diff", action="store_true",
         help="print diffs for public upstream inputs only",
     )
     args = parser.parse_args()
+    if args.jobs < 1 or args.timeout <= 0:
+        parser.error("--jobs and --timeout must be positive")
 
     formatter = [str(args.formatter.resolve())]
     reference = [args.pg_format, "-X", "-"]
@@ -101,43 +127,54 @@ def main():
     counts = {}
     failed = False
 
-    for group, path in corpus(args.upstream, args.migrations):
-        count = counts.setdefault(group, Counter())
-        count["inputs"] += 1
-        source = path.read_bytes()
-        original = tokens(source)
-        parsed = parses(source)
-        count["input scans"] += original is not None
-        count["input parses"] += parsed
+    worker = partial(compare_case, formatter=formatter, reference=reference, timeout=args.timeout)
+    with ThreadPoolExecutor(max_workers=args.jobs) as executor:
+        for group, path, scanned, parsed, ours_result, theirs_result in executor.map(
+            worker, corpus(args.upstream, args.migrations)
+        ):
+            count = counts.setdefault(group, Counter())
+            count["inputs"] += 1
+            count["input scans"] += scanned
+            count["input parses"] += parsed
+            ours, ours_checks, ours_error = ours_result
+            theirs, their_checks, their_error = theirs_result
+            for name, checks in (("rattle", ours_checks), ("pg_format", their_checks)):
+                for check, passed in checks.items():
+                    count[f"{name}: {check}"] += passed
+            if ours is not None and theirs is not None:
+                count["outputs identical"] += ours == theirs
+                count["outputs differ"] += ours != theirs
+                ours_stable = ours_checks["byte-identical second pass"]
+                theirs_stable = their_checks["byte-identical second pass"]
+                count["only rattle stable"] += ours_stable and not theirs_stable
+                count["only pg_format stable"] += theirs_stable and not ours_stable
+                if scanned:
+                    ours_preserved = ours_checks["tokens match"]
+                    theirs_preserved = their_checks["tokens match"]
+                    count["only rattle preserves tokens"] += ours_preserved and not theirs_preserved
+                    count["only pg_format preserves tokens"] += theirs_preserved and not ours_preserved
 
-        ours, ours_checks, ours_error = measure(formatter, source, original, args.timeout)
-        theirs, their_checks, their_error = measure(reference, source, original, args.timeout)
-        for name, checks in (("rattle", ours_checks), ("pg_format", their_checks)):
-            for check, passed in checks.items():
-                count[f"{name}: {check}"] += passed
-        if ours is not None and theirs is not None:
-            count["outputs identical"] += ours == theirs
-            count["outputs differ"] += ours != theirs
-
-        issues = (
-            ours_error
-            or not ours_checks.get("byte-identical second pass", False)
-            or not ours_checks.get("tokens match", False)
-            or (parsed and not ours_checks.get("output parses", False))
-        )
-        failed |= bool(issues)
-        if args.names and (issues or their_error or ours != theirs):
-            print(f"{group}/{path.name}: rattle={ours_checks}; pg_format={their_checks}")
-        if args.diff and group == "pgFormatter" and ours is not None and theirs is not None:
-            diff = difflib.diff_bytes(
-                difflib.unified_diff,
-                theirs.splitlines(keepends=True),
-                ours.splitlines(keepends=True),
-                f"pg_format/{path.name}".encode(),
-                f"rattle/{path.name}".encode(),
+            issues = (
+                ours_error
+                or not ours_checks.get("byte-identical second pass", False)
+                or not ours_checks.get("lexer round trip", False)
+                or not ours_checks.get("native tokens match", False)
+                or (scanned and not ours_checks.get("tokens match", False))
+                or (parsed and not ours_checks.get("output parses", False))
             )
-            for line in diff:
-                print(line.decode("utf-8", errors="backslashreplace"), end="")
+            failed |= bool(issues)
+            if args.names and (issues or their_error or ours != theirs):
+                print(f"{group}/{path.name}: rattle={ours_checks}; pg_format={their_checks}")
+            if args.diff and group == "pgFormatter" and ours is not None and theirs is not None:
+                diff = difflib.diff_bytes(
+                    difflib.unified_diff,
+                    theirs.splitlines(keepends=True),
+                    ours.splitlines(keepends=True),
+                    f"pg_format/{path.name}".encode(),
+                    f"rattle/{path.name}".encode(),
+                )
+                for line in diff:
+                    print(line.decode("utf-8", errors="backslashreplace"), end="")
 
     for group, count in counts.items():
         print(f"\n{group}")

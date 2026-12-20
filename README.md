@@ -27,6 +27,40 @@ Bazel command uses the proof-checking build rules with cached upstream proof
 tarballs disabled. Build instructions and bootstrap assumptions are in the
 [upstream guide](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md).
 
+On NixOS, the upstream scripts expect a `/bin/bash`. On hosts where it is
+absent, mount Bash in a private Bubblewrap namespace for the bootstrap. Use the
+GNU coreutils from Nix ahead of Bazelisk's checksum helper for the Bazel build.
+
+```sh
+nix shell nixpkgs#bash nixpkgs#bubblewrap nixpkgs#coreutils nixpkgs#bazelisk
+gnu=$(nix eval --raw nixpkgs#coreutils.outPath)
+bash_exe=$(readlink -f "$(command -v bash)")
+export PATH="$gnu/bin:$PATH"
+with_bash() {
+  nice -n 19 ionice -c3 bwrap --bind / / --tmpfs /usr/bin \
+    --ro-bind "$bash_exe" /usr/bin/bash \
+    --ro-bind "$(readlink -f /bin/sh)" /usr/bin/sh \
+    --ro-bind "$gnu/bin/env" /usr/bin/env \
+    --dev-bind /dev /dev --proc /proc --chdir "$PWD" "$@"
+}
+(cd ../../anthropics/rattle/rattle && with_bash /bin/bash ./bootstrap.sh)
+```
+
+For Bazel actions that start with an empty environment, provide a shell that
+supplies the GNU tool directory and Bash's Nix store path.
+
+```sh
+scratch=$(mktemp -d)
+cat > "$scratch/action-shell" <<EOF
+#!$bash_exe
+export PATH="$(dirname "$bash_exe"):$gnu/bin:/run/current-system/sw/bin:/usr/bin:/bin"
+exec "$bash_exe" "\$@"
+EOF
+chmod u+x "$scratch/action-shell"
+with_bash bazelisk --batch build --spawn_strategy=local \
+  --shell_executable="$scratch/action-shell" --repo_env=PATH //:pgfmt
+```
+
 ## Run
 
 After a successful build:
@@ -45,13 +79,31 @@ conservative way to handle their line-sensitive input.
 
 ## Verification status
 
-The lexer contracts in [src/lex.rt](src/lex.rt) state progress, byte partition,
-and exact reassembly of the original input. [specs/Guard.antt](specs/Guard.antt)
-models the guard around a deterministic layout proposal. Its theorems describe
-preservation of a token projection and fixed-point behavior under the guard's
-acceptance conditions. Linking those conditions to the concrete PostgreSQL
-scanner and layout implementation is open. See [SCORECARD.md](SCORECARD.md) for
-the measured status of the formatter and the corpus.
+Bazel checked these contracts with proof checking enabled:
+
+- [src/lex.rt:272](src/lex.rt#L272) proves that a lexer step partitions its input
+  bytes and strictly shortens the remaining slice when the input is nonempty.
+- [src/lex.rt:292](src/lex.rt#L292) proves that tokenization and reassembly
+  terminate and produce exactly the input bytes.
+- [src/layout.rt:331](src/layout.rt#L331) proves that publication of changed
+  bytes requires equality of the supplied token signatures and equality of the
+  proposed bytes with the supplied second layout.
+- [src/layout.rt:353](src/layout.rt#L353) is the total in-memory formatter. The
+  CLI may block on input or output.
+
+[specs/Guard.antt:10](specs/Guard.antt#L10) and
+[specs/Guard.antt:21](specs/Guard.antt#L21) prove projection preservation and
+idempotence for an abstract guard. The concrete scanner and renderer have yet
+to be connected to those theorems end to end. The corpus checks both properties
+at runtime. All 692 fixtures round-tripped through the lexer and were
+byte-idempotent. The independent PostgreSQL scanner accepted 684 fixtures and
+reported token preservation for all 684. The [scorecard](SCORECARD.md) gives
+comparative results and the remaining layout gaps.
+
+The first checked binary was built while the local source bootstrap was
+running, using an [independently reproduced compiler] at the pinned Rattle
+revision. The compiler executable matched the reported SHA-256
+`f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`.
 
 Rattle and AnTT are research previews with known soundness holes and frontend
 miscompilations. The trusted base includes the frontend that lowers Rattle
@@ -71,9 +123,11 @@ python3 tools/compare.py --formatter bazel-bin/pgfmt \
 ```
 
 `--diff` shows diffs for the public pgFormatter fixtures. The harness checks
-strict PostgreSQL grammar and lexical token preservation independently.
+strict PostgreSQL grammar and lexical token preservation independently. The Rattle scanner checks byte round trips (`--reassemble`) and token
+sequences (`--tokens`) for every fixture, including those the PostgreSQL scanner rejects.
 Keyword spelling is compared case-insensitively and comments byte-for-byte.
 A second formatter pass checks byte idempotence.
 
 [Rattle]: https://github.com/anthropics/rattle
 [upstream threat model]: https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md
+[independently reproduced compiler]: https://github.com/anthropics/rattle/issues/13

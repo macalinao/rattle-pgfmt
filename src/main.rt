@@ -19,9 +19,17 @@ fn number(input: &[u8]) -> Option<usize> {
     Some(value)
 }
 
+#[derive(Drop)]
+enum Mode {
+    Format,
+    Tokens,
+    Reassemble,
+}
+
 #[unconfined]
-fn options() -> Option<layout::Options> {
+fn options() -> Option<(layout::Options, Mode)> {
     let mut options = layout::Options { spaces: 4, case: 2, width: 0, remove_comments: false };
+    let mut mode = Mode::Format;
     let mut args = std::env::args();
     let _program = args.next_bytes();
     while let Some(arg) = args.next_bytes() {
@@ -41,16 +49,20 @@ fn options() -> Option<layout::Options> {
             options.width = number(args.next_bytes()?)?;
         } else if arg == b"--nocomment" {
             options.remove_comments = true;
+        } else if arg == b"--tokens" {
+            mode = Mode::Tokens;
+        } else if arg == b"--reassemble" {
+            mode = Mode::Reassemble;
         } else if arg != b"-" {
             return None;
         }
     }
-    Some(options)
+    Some((options, mode))
 }
 
 #[unconfined]
 fn main() -> u8 {
-    let Some(options) = options() else {
+    let Some((options, mode)) = options() else {
         eprintln!("Usage: pgfmt [-s SPACES] [-u 0|1|2] [-w WIDTH] [--nocomment] < input.sql");
         return 2;
     };
@@ -58,7 +70,11 @@ fn main() -> u8 {
     if io::stdin().read_to_end(&mut input).is_err() {
         return 1;
     }
-    let output = layout::format(input.as_slice(), &options);
+    let output = match mode {
+        Mode::Format => layout::format(input.as_slice(), &options),
+        Mode::Tokens => layout::signature(input.as_slice(), options.remove_comments, options.case),
+        Mode::Reassemble => lex::reassemble(input.as_slice()),
+    };
     if io::stdout().write_all(output.as_slice()).is_err() {
         return 1;
     }
