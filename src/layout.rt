@@ -43,7 +43,9 @@ fn keyword(bytes: &[u8]) -> bool {
 }
 
 #[total]
-fn comment(kind: u8) -> bool {
+fn comment(kind: u8) -> bool
+    ensures { result ≡ (eqb kind 3 || eqb kind 4) }
+{
     kind == lex::COMMENT || kind == lex::LINE_COMMENT
 }
 
@@ -118,20 +120,34 @@ fn write_token(out: &mut Vec<u8>, kind: u8, fold: bool, token: &[u8])
     out.push(0);
 }
 
-/// A diagnostic stream with exact boundaries, kinds and raw token bytes.
+#[total]
+fn trivia(kind: u8, remove_comments: bool) -> bool
+    ensures { result ≡ specs.trivia remove_comments kind }
+{
+    kind == lex::SPACE || (remove_comments && comment(kind))
+}
+
+#[total]
+fn fold_style(case: u8, kind: u8) -> bool
+    ensures { result ≡ specs.fold case kind }
+{
+    case != 0 && kind == lex::WORD
+}
+
+/// A diagnostic stream with exact boundaries and case-normalized SQL words.
 #[total]
 pub fn signature(mut source: &[u8], remove_comments: bool, case: u8) -> Vec<u8>
-    ensures { specs.Encoded result }
+    ensures { result ≡ specs.encode (specs.project (2 ^ usize_bits - 1) remove_comments case source.now) }
 {
     let mut result = Vec::new();
-    while !source.is_empty() {
-        let (kind, token, rest) = significant(source, remove_comments);
-        if kind == lex::SPACE {
-            break;
+    let mut fuel = source.len();
+    'tokens: while fuel != 0 && !source.is_empty() {
+        let (kind, token, rest) = lex::next(source);
+        if !trivia(kind, remove_comments) {
+            write_token(&mut result, kind, fold_style(case, kind), token);
         }
-        let fold = case != 0 && kind == lex::WORD && keyword(token);
-        write_token(&mut result, kind, fold, token);
         source = rest;
+        fuel -= 1;
     }
     result
 }
@@ -352,8 +368,8 @@ fn select(
     repeated: &[u8],
 ) -> Vec<u8>
     ensures checked {
-        result ≢ input.now
-        → (result ≡ proposal) × (before.now ≡ after.now) × (repeated.now ≡ proposal)
+        (result ≡ input.now)
+        ⊎ ((result ≡ proposal) × (before.now ≡ after.now) × (repeated.now ≡ proposal))
     }
 {
     if before == after {
@@ -366,7 +382,12 @@ fn select(
 
 /// Only publish a layout that preserves the scanned tokens and is a fixed point.
 #[total]
-pub fn format(input: &[u8], options: &Options) -> Vec<u8> {
+pub fn format(input: &[u8], options: &Options) -> Vec<u8>
+    ensures token_stream {
+        specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case result
+          ≡ specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case input.now
+    }
+{
     let output = candidate(input, options);
     let before = signature(input, options.remove_comments, options.case);
     let after = signature(output.as_slice(), options.remove_comments, options.case);

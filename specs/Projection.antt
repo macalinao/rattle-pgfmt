@@ -1,0 +1,78 @@
+from Prim.Native.Nat use ℕ, suc, zero, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from native.List use length, length-eq-zero_iff
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, map, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Rattle.pgfmt.specs.Lexical use lex_step
+from Rattle.pgfmt.specs.Tokens use Token, encode, encode-append, normalize_byte, token_frame
+
+abbrev pub trivia : Bool → ℕ → Bool
+trivia remove_comments kind =
+    eqb kind 0 || (remove_comments && (eqb kind 3 || eqb kind 4))
+
+abbrev pub fold : ℕ → ℕ → Bool
+fold style kind = not (eqb style 0) && eqb kind 1
+
+abbrev pub stream_head : Bool → ℕ → ℕ → List ℕ → List Token
+stream_head remove style kind spelling =
+    cond (trivia remove kind) [] [ (kind, map (normalize_byte (fold style kind)) spelling) ]
+
+abbrev pub stream : ℕ → Bool → ℕ → ℕ → List ℕ → List Token
+stream _ _ _ zero _ = []
+stream _ _ _ (suc _) [] = []
+stream cap remove style (suc fuel) (c ∷ cs) =
+    let step = lex_step (c ∷ cs) cap in
+    stream_head remove style step.0 step.1 ++ stream cap remove style fuel step.2
+
+pub stream-empty :
+    (cap : ℕ) (remove : Bool) (style fuel : ℕ) → stream cap remove style fuel [] ≡ []
+stream-empty cap remove style zero = refl
+stream-empty cap remove style (suc _) = refl
+
+pub stream-step :
+    (cap : ℕ) (remove : Bool) (style fuel : ℕ) (source : List ℕ)
+    → 0 < fuel → 0 < length source
+    → let step = lex_step source cap in
+      stream cap remove style fuel source
+        ≡ stream_head remove style step.0 step.1 ++ stream cap remove style (fuel - 1) step.2
+stream-step cap remove style zero _ nonzero _ = absurd (omega nonzero)
+stream-step cap remove style (suc fuel) [] _ nonempty = absurd (omega nonempty)
+stream-step cap remove style (suc fuel) (c ∷ cs) _ _ =
+    let rest : suc fuel - 1 ≡ fuel = omega in
+    rw rest refl
+
+abbrev pub project : ℕ → Bool → ℕ → List ℕ → List Token
+project cap remove style source = stream cap remove style (length source) source
+
+abbrev pub encoded_stream : ℕ → Bool → ℕ → ℕ → List ℕ → List ℕ
+encoded_stream cap remove style fuel source = encode (stream cap remove style fuel source)
+
+pub encoded-stream-done :
+    (cap : ℕ) (remove : Bool) (style fuel : ℕ) (source : List ℕ)
+    → length source ≡ 0 → encoded_stream cap remove style fuel source ≡ []
+encoded-stream-done cap remove style fuel source empty =
+    let source-empty = (length-eq-zero_iff source).0 empty in
+    rw source-empty (ap encode (stream-empty cap remove style fuel))
+
+encode-head :
+    (skip : Bool) (kind : ℕ) (convert : Bool) (spelling : List ℕ)
+    → encode (cond skip [] [ (kind, map (normalize_byte convert) spelling) ])
+    ≡ cond skip [] (token_frame kind convert spelling)
+encode-head true _ _ _ = refl
+encode-head false _ _ _ = rw append-nil refl
+
+pub encoded-stream-step :
+    (cap : ℕ) (remove : Bool) (style fuel : ℕ) (source : List ℕ)
+    → 0 < fuel → 0 < length source
+    → let step = lex_step source cap in
+      encoded_stream cap remove style fuel source ≡
+        cond (trivia remove step.0) [] (token_frame step.0 (fold style step.0) step.1)
+        ++ encoded_stream cap remove style (fuel - 1) step.2
+encoded-stream-step cap remove style fuel source positive nonempty =
+    let step = lex_step source cap in
+    let head = stream_head remove style step.0 step.1 in
+    let tail = stream cap remove style (fuel - 1) step.2 in
+    ap encode (stream-step cap remove style fuel source positive nonempty)
+    ∙ encode-append head tail
+    ∙ ap (λ entry. entry ++ encode tail) (encode-head (trivia remove step.0) step.0 (fold style step.0) step.1)

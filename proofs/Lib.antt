@@ -1,8 +1,9 @@
-from RattleGenerated.Prelude use ThisTarget, usize_bits, ◌^◌, ◌-◌, inl, inr
+from RattleGenerated.Prelude use ThisTarget, usize_bits, length, ◌<◌, ◌^◌, ◌-◌, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.needs use
-    lex-at-returns-goal, layout-signature-loop-source-preserved-goal,
+    lex-at-returns-goal, layout-format-returns-clause-token_stream-goal,
+    layout-signature-tokens-preserved-goal,
     lex-comment-returns-then-closed-goal, lex-comment-loop-index-preserved-goal, lex-comment-returns-goal,
     lex-dollar_quoted-returns-then-starts_with-goal, lex-dollar_quoted-loop-index-preserved-goal,
     lex-dollar_quoted-returns-goal, lex-operator_len-loop-index-preserved-goal, lex-operator_len-returns-goal,
@@ -10,9 +11,11 @@ from Rattle.pgfmt.crate.needs use
 from Rattle.pgfmt.specs.Lexical use
     comment-end-empty, comment-end-step, dollar-end-empty, dollar-end-step, op-end-empty, op-end-step,
     prefix-end-empty, prefix-end-step, prefix-end-stop, quote-end-empty, quote-end-step
-from Rattle.pgfmt.specs.Tokens use encoded-empty, encoded-frame
+from Rattle.pgfmt.specs.Tokens use encode-injective
+from Rattle.pgfmt.specs.Projection use encoded-stream-done, encoded-stream-step, project
 from native.List use get_elem?-eq-get_or, get_or-eq_default, lengths, take-append-drop
 from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto, with_lists
 
 pub ruleset default_tactic = (
@@ -23,12 +26,6 @@ pub ruleset default_tactic = (
 pub lex-at-returns {𝓁} : lex-at-returns-goal {𝓁}
 lex-at-returns known =
     grind (get_elem?-eq-get_or known.args.bytes.now 0 {n = known.args.i}, get_or-eq_default)
-
-pub layout-signature-loop-source-preserved {𝓁} : layout-signature-loop-source-preserved-goal {𝓁}
-layout-signature-loop-source-preserved known =
-    rw known.write_token.ensures.value
-      (encoded-frame known.loop-source.result known.significant-kind.result.0
-        known.after-if-case-ne0.fold known.significant-kind.result.1.now known.loop-source.invariant)
 
 pub lex-comment-returns-then-closed {𝓁} : lex-comment-returns-then-closed-goal {𝓁}
 lex-comment-returns-then-closed k =
@@ -96,3 +93,33 @@ lex-operator_len-returns k =
     let done = op-end-empty k.loop-index.index k.loop-index.can_end_in_sign k.loop-index.end
         k.loop-index.without_sign k.args.bytes.now (omega (k.len.ensures.value, k.loop-index-test.is)) in
     grind (done, k.loop-index.invariant)
+
+pub layout-format-returns-clause-token_stream {𝓁} : layout-format-returns-clause-token_stream-goal {𝓁}
+layout-format-returns-clause-token_stream k =
+    elim k.select.ensures.checked [
+        inl original ↦ rw original refl
+      | inr chosen ↦
+          let view = project (2 ^ usize_bits - 1) k.args.options.now.remove_comments k.args.options.now.case in
+          let after-proof = rw k.as_slice.ensures.value at k.signature-after.ensures.value in
+          let equality = sym after-proof ∙ sym k.as_slice-5.ensures.value ∙ sym chosen.1
+              ∙ k.as_slice-4.ensures.value ∙ k.signature-before.ensures.value in
+          rw chosen.0 (encode-injective (view k.candidate-output.result) (view k.args.input.now) equality)
+    ]
+
+pub layout-signature-tokens-preserved {𝓁} : layout-signature-tokens-preserved-goal {𝓁}
+layout-signature-tokens-preserved k =
+    let nonempty : 0 < length k.tokens.source.now = grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let positive : 0 < k.tokens.fuel = omega only (k.if-fuel-ne0.is) in
+    let progress = k.next-kind.ensures.progress nonempty in
+    let recurrence = encoded-stream-step (2 ^ usize_bits - 1)
+        k.args.remove_comments k.args.case k.tokens.fuel k.tokens.source.now positive nonempty in
+    let model = k.next-kind.ensures.model in
+    let step = rw (← ap (λ x. x.0) model, ← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
+    (omega only (k.fuel.is, k.tokens.invariant.0, progress),
+     elim k.if-not-trivia.branch [
+       inl kept ↦ grind only (step, k.tokens.invariant.1, k.fuel.is, k.trivia.ensures.value,
+         kept.if-not-trivia.is, kept.result-is, kept.fold_style.ensures.value,
+         kept.write_token.ensures.value, append_assoc)
+     | inr skipped ↦ grind only (step, k.tokens.invariant.1, k.fuel.is, k.trivia.ensures.value,
+         skipped.if-not-trivia.is, skipped.result-is)
+     ])

@@ -79,26 +79,29 @@ conservative way to handle their line-sensitive input.
 
 ## Verification status
 
-Bazel checked these contracts with proof checking enabled:
+- [Lexer step](src/lex.rt#L339) proves that the scanner
+  follows its byte-level AnTT model, partitions the original bytes, and
+  strictly shortens the remaining slice for nonempty input.
+- [Lexer reassembly](src/lex.rt#L362) proves termination
+  and byte-for-byte recovery of the input.
+- [Token signatures](src/layout.rt#L139) exactly encode
+  the concrete lexer model's significant tokens. [Token framing](specs/Tokens.antt#L40)
+  proves that equal signatures have identical kinds, spellings, and boundaries.
+- [Formatter contract](src/layout.rt#L385) proves that the
+  returned SQL has the same ordered significant-token projection as the input.
+  This projection ignores whitespace and includes exact comment bytes by
+  default. It excludes comments under `--nocomment` and folds unquoted ASCII
+  words when keyword case conversion is enabled. Literal bytes, quoted
+  identifiers, numeric spellings, and operators retain their exact spelling.
 
-- [src/lex.rt:272](src/lex.rt#L272) proves that a lexer step partitions its input
-  bytes and strictly shortens the remaining slice when the input is nonempty.
-- [src/lex.rt:292](src/lex.rt#L292) proves that tokenization and reassembly
-  terminate and produce exactly the input bytes.
-- [src/layout.rt:331](src/layout.rt#L331) proves that publication of changed
-  bytes requires equality of the supplied token signatures and equality of the
-  proposed bytes with the supplied second layout.
-- [src/layout.rt:353](src/layout.rt#L353) is the total in-memory formatter. The
-  CLI may block on input or output.
-
-[specs/Guard.antt:10](specs/Guard.antt#L10) and
-[specs/Guard.antt:21](specs/Guard.antt#L21) prove projection preservation and
-idempotence for an abstract guard. The concrete scanner and renderer have yet
-to be connected to those theorems end to end. The corpus checks both properties
-at runtime. All 692 fixtures round-tripped through the lexer and were
-byte-idempotent. The independent PostgreSQL scanner accepted 684 fixtures and
-reported token preservation for all 684. The [scorecard](SCORECARD.md) gives
-comparative results and the remaining layout gaps.
+The [publication guard](src/layout.rt#L363) proves that
+changed output passed the token comparison and equalled its second proposed
+layout. The [idempotence theorem](specs/Guard.antt#L21) is
+checked for the abstract guard. The concrete renderer has yet to be proved to
+refine a deterministic AnTT proposal end to end. The corpus checked
+idempotence on all 692 inputs. The independent PostgreSQL scanner verified
+preservation on all 684 inputs it could scan. See the [scorecard](SCORECARD.md)
+for comparative results and remaining layout gaps.
 
 The first checked binary was built while the local source bootstrap was
 running, using an [independently reproduced compiler] at the pinned Rattle

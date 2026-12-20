@@ -6,3 +6,6 @@ pub from Rattle.pgfmt.specs.Lexical use byte_at, whitespace, letter, digit, word
 
 pub mod Tokens
 pub from Rattle.pgfmt.specs.Tokens use normalize_byte, token_frame, Encoded, Token, encode
+
+pub mod Projection
+pub from Rattle.pgfmt.specs.Projection use encoded_stream, fold, project, trivia

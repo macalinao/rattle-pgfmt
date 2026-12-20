@@ -7,7 +7,8 @@ from Rattle.pgfmt.crate.given use
     lex-operator_len-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
 
 from Rattle.pgfmt.specs.Lexical use comment_end, dollar_end, op_end, prefix_end, quote_end
-from Rattle.pgfmt.specs.Tokens use Encoded, normalized_payload, token_frame
+from Rattle.pgfmt.specs.Projection use encoded_stream
+from Rattle.pgfmt.specs.Tokens use normalized_payload, token_frame
 
 abbrev pub lex-prefix {𝓁} : lex-prefix-given {𝓁, _}
 lex-prefix = record {
@@ -37,8 +38,12 @@ layout-significant = record {
 
 abbrev pub layout-signature {𝓁} : layout-signature-given {𝓁, _}
 layout-signature = record {
-  loop-source = λ now. Encoded now.result;
-  loop-source-measure = λ now. length now.source;
+  tokens = λ now.
+    (length now.source.now ≤ now.fuel)
+    × (now.result ++ encoded_stream (2 ^ usize_bits - 1) now.remove_comments now.case now.fuel now.source.now
+      ≡ encoded_stream (2 ^ usize_bits - 1) now.remove_comments now.case
+        (length now.args.source.now) now.args.source.now);
+  tokens-measure = λ now. now.fuel;
 }
 
 abbrev pub layout-multiple_rows {𝓁} : layout-multiple_rows-given {𝓁, _}
