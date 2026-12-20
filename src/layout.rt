@@ -1,4 +1,4 @@
-use crate::lex;
+use crate::lex::{self, append};
 
 #[derive(Drop)]
 pub struct Options {
@@ -50,35 +50,44 @@ fn comment(kind: u8) -> bool
 }
 
 #[total]
-fn append(out: &mut Vec<u8>, bytes: &[u8]) {
-    for &byte in bytes {
-        out.push(byte);
+fn style_byte(case: u8, byte: u8) -> u8
+    ensures { result ≡ specs.style_byte case byte }
+{
+    match case {
+        1 => byte.to_ascii_lowercase(),
+        2 => byte.to_ascii_uppercase(),
+        _ => byte,
     }
 }
 
 #[total]
-fn emit(out: &mut Vec<u8>, bytes: &[u8], case: u8) {
+fn emit(out: &mut Vec<u8>, bytes: &[u8], case: u8)
+    ensures { out.new ≡ out.old ++ specs.style_bytes case bytes.now }
+{
     for &byte in bytes {
-        out.push(match case {
-            1 => byte.to_ascii_lowercase(),
-            2 => byte.to_ascii_uppercase(),
-            _ => byte,
-        });
+        out.push(style_byte(case, byte));
     }
 }
 
 #[total]
-fn newline(out: &mut Vec<u8>, indent: usize, spaces: usize) -> usize {
+fn newline(out: &mut Vec<u8>, indent: usize, spaces: usize) -> usize
+    ensures width { result ≡ specs.spaces_for (2 ^ usize_bits - 1) indent spaces }
+    ensures bytes { out.new ≡ out.old ++ (10 ∷ specs.padding result) }
+{
     out.push(b'\n');
     let count = indent.min(128).saturating_mul(spaces);
-    for _ in 0..count {
+    let mut remaining = count;
+    while remaining != 0 {
         out.push(b' ');
+        remaining -= 1;
     }
     count
 }
 
 #[total]
-fn line_break(bytes: &[u8]) -> bool {
+fn line_break(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.has_line_break bytes.now }
+{
     for &byte in bytes {
         if byte == b'\n' || byte == b'\r' {
             return true;
@@ -367,6 +376,7 @@ fn select(
     after: &[u8],
     repeated: &[u8],
 ) -> Vec<u8>
+    ensures publication { result ≡ specs.publish input.now proposal before.now after.now repeated.now }
     ensures checked {
         (result ≡ input.now)
         ⊎ ((result ≡ proposal) × (before.now ≡ after.now) × (repeated.now ≡ proposal))

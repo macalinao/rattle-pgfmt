@@ -9,3 +9,9 @@ pub from Rattle.pgfmt.specs.Tokens use normalize_byte, token_frame, Encoded, Tok
 
 pub mod Projection
 pub from Rattle.pgfmt.specs.Projection use encoded_stream, fold, project, trivia
+
+pub mod Formatter
+pub from Rattle.pgfmt.specs.Formatter use publish
+
+pub mod RenderBytes
+pub from Rattle.pgfmt.specs.RenderBytes use style_byte, style_bytes, spaces_for, padding, has_line_break

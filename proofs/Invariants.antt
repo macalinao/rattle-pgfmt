@@ -1,13 +1,15 @@
-from RattleGenerated.Prelude use ThisTarget, false, usize_bits, ◌^◌, length, min, ◌-◌, ◌++◌, ◌≡◌, ◌≤◌, ⊤
+from RattleGenerated.Prelude use ThisTarget, false, usize_bits, ◌^◌, length, min, ◌-◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.given use
-    layout-candidate-given, layout-multiple_rows-given, layout-signature-given,
+    layout-candidate-given, layout-emit-given, layout-line_break-given, layout-newline-given,
+    layout-multiple_rows-given, layout-signature-given,
     layout-significant-given, layout-write_token-given, lex-append-given, lex-comment-given, lex-dollar_quoted-given,
     lex-operator_len-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
 
 from Rattle.pgfmt.specs.Lexical use comment_end, dollar_end, op_end, prefix_end, quote_end
 from Rattle.pgfmt.specs.Projection use encoded_stream
+from Rattle.pgfmt.specs.RenderBytes use has_line_break, padding, style_bytes
 from Rattle.pgfmt.specs.Tokens use normalized_payload, token_frame
 
 abbrev pub lex-prefix {𝓁} : lex-prefix-given {𝓁, _}
@@ -99,4 +101,23 @@ lex-operator_len = record {
     op_end now.index now.can_end_in_sign now.end now.without_sign now.bytes.now
       ≡ op_end 0 false 1 1 now.bytes.now;
   loop-index-measure = λ now. length now.bytes - now.index;
+}
+
+abbrev pub layout-emit {𝓁} : layout-emit-given {𝓁, _}
+layout-emit = record {
+  loop-byte = λ now.
+    now.out.old ++ style_bytes now.case now.byte-iterator
+    ≡ now.args.out.old ++ style_bytes now.case now.args.bytes.now;
+}
+
+abbrev pub layout-newline {𝓁} : layout-newline-given {𝓁, _}
+layout-newline = record {
+  loop-remaining = λ now.
+    (now.out.old ++ padding now.remaining) ≡ now.args.out.old ++ (10 ∷ padding now.count);
+  loop-remaining-measure = λ now. now.remaining;
+}
+
+abbrev pub layout-line_break {𝓁} : layout-line_break-given {𝓁, _}
+layout-line_break = record {
+  loop-byte = λ now. has_line_break now.byte-iterator ≡ has_line_break now.args.bytes.now;
 }

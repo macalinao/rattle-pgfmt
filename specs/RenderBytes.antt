@@ -1,0 +1,35 @@
+from Prim.Native.Nat use ℕ, min, suc, zero, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Text.Char use to_ascii_lowercase, to_ascii_uppercase
+from native.Bool use eqb
+from native.List use replicate
+from std.Bool use Bool, cond, false, ◌||◌
+from std.List use List, map, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub style_byte : ℕ → ℕ → ℕ
+style_byte mode byte =
+    cond (eqb mode 1) (to_ascii_lowercase byte)
+      (cond (eqb mode 2) (to_ascii_uppercase byte) byte)
+
+abbrev pub style_bytes : ℕ → List ℕ → List ℕ
+style_bytes mode = map (style_byte mode)
+
+abbrev pub spaces_for : ℕ → ℕ → ℕ → ℕ
+spaces_for cap indent spaces = min (min indent 128 * spaces) cap
+
+abbrev pub padding : ℕ → List ℕ
+padding count = replicate count 32
+
+pub padding-step : (n : ℕ) → 0 < n → padding n ≡ 32 ∷ padding (n - 1)
+unfolding replicate
+padding-step zero nz = absurd (omega nz)
+padding-step (suc n) _ =
+    let prev : suc n - 1 ≡ n = omega in rw prev refl
+
+abbrev pub has_line_break : List ℕ → Bool
+has_line_break [] = false
+has_line_break (b ∷ bs) = eqb b 10 || eqb b 13 || has_line_break bs
+
+pub padding-zero : padding 0 ≡ []
+unfolding replicate
+padding-zero = refl

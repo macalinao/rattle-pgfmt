@@ -349,7 +349,7 @@ pub fn next(bytes: &[u8]) -> (u8, &[u8], &[u8])
 }
 
 #[total]
-fn append(out: &mut Vec<u8>, bytes: &[u8])
+pub(crate) fn append(out: &mut Vec<u8>, bytes: &[u8])
     ensures { out.new ≡ out.old ++ bytes.now }
 {
     for &byte in bytes {

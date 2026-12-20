@@ -1,0 +1,43 @@
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.CmpLists use nat_eq_is_eqb, same_if_list_eq
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.pgfmt.specs.Guard use guard, idempotent, keep
+from Rattle.pgfmt.specs.Projection use project
+from Rattle.pgfmt.specs.Tokens use encode
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List
+from std.Path use sym, ◌≡◌
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev equal_bytes : Bytes → Bytes → Bool
+equal_bytes = list_eq (λ x y. is_eq (nat_cmp x y))
+
+abbrev pub publish : (original proposal before after repeated : Bytes) → Bytes
+publish original proposal before after repeated =
+    keep (equal_bytes before after && equal_bytes proposal repeated) original proposal
+
+abbrev accepted :
+    (Bytes → Bytes) → ℕ → Bool → ℕ → Bytes → Bytes → Bool
+accepted propose cap remove style original draft =
+    let view : Bytes → Bytes = λ bytes. encode (project cap remove style bytes) in
+    equal_bytes (view original) (view draft) && equal_bytes draft (propose draft)
+
+abbrev pub format_with : (Bytes → Bytes) → ℕ → Bool → ℕ → Bytes → Bytes
+format_with propose cap remove style =
+    guard propose (accepted propose cap remove style)
+
+pub format_with-idempotent :
+    (propose : Bytes → Bytes) (cap : ℕ) (remove : Bool) (style : ℕ) (source : Bytes)
+    → format_with propose cap remove style (format_with propose cap remove style source)
+        ≡ format_with propose cap remove style source
+format_with-idempotent propose cap remove style source =
+    idempotent propose (accepted propose cap remove style)
+      (λ original draft ok.
+        let same : list_eq eqb draft (propose draft) ≡ true =
+          rw (← nat_eq_is_eqb) (grind only (ok)) in
+        sym (same_if_list_eq eqb draft (propose draft) same
+          (λ x y comparison. (eqb-eq-true_iff x y).0 comparison)))
+      source
