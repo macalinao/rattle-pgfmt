@@ -72,10 +72,19 @@ bazel-bin/pgfmt -s 2 -u 1 -w 80 < query.sql
 
 `-s` sets the indent width (default 4). `-u 0|1|2` keeps, lowercases or uppercases
 recognized keywords (default 2). `-w` sets a soft wrap width (default 0, disabled).
-`--nocomment` explicitly permits comment removal. The scanner treats dollar-quoted
-bodies as opaque, including PL/pgSQL and SQL bodies. The formatter keeps psql
-commands and inline COPY blocks verbatim while formatting the surrounding SQL.
+`--nocomment` explicitly permits comment removal in the outer SQL. The formatter
+keeps psql commands and inline COPY blocks verbatim while formatting the
+surrounding SQL.
 An inline COPY block must end with a `\.` line for formatting to resume.
+
+The routine recognizer binds a top-level dollar-quoted `AS` body to an
+adjacent `LANGUAGE SQL` or `LANGUAGE PLPGSQL` attribute in a
+`CREATE FUNCTION` or `CREATE PROCEDURE` statement. A recognized body has the
+same inner significant-token stream. Its opening and closing tags, comments,
+and inner token spellings stay byte-exact. Bodies whose language cannot be
+established by the recognizer retain their original bytes. The projection
+recurses for nested recognized routines up to 32 levels and retains deeper
+tokens verbatim.
 
 ## Verification status
 
@@ -87,16 +96,16 @@ An inline COPY block must end with a `\.` line for formatting to resume.
 - [Token signatures](src/layout.rt#L164) exactly encode
   the concrete lexer model's significant tokens. [Token framing](specs/Tokens.antt#L40)
   proves that equal signatures have identical kinds, spellings, and boundaries.
-- [Formatter contract](src/layout.rt#L870) proves that the
-  returned SQL has the same ordered significant-token projection as the input.
-  This projection ignores whitespace and includes exact comment bytes by
-  default. It excludes comments under `--nocomment` and folds unquoted ASCII
-  words when keyword case conversion is enabled. Literal bytes, quoted
-  identifiers, numeric spellings, and operators retain their exact spelling.
+- [Formatter contract](src/layout.rt#L884) proves both cases. Outer tokens
+  retain their ordered projection, including exact dollar tags and opaque
+  literals. Recognized routine bodies retain the same inner token stream.
+  The outer projection ignores whitespace, includes exact comment bytes by
+  default, and folds unquoted ASCII words when case conversion is enabled.
+  The inner projection always preserves comments and case.
 
-The [renderer contract](src/layout.rt#L803) proves that
+The [renderer contract](src/layout.rt#L848) proves that
 the executable proposal implements the AnTT layout model. The
-[publication guard](src/layout.rt#L823) proves the exact
+[publication guard](src/layout.rt#L824) proves the exact
 acceptance decision, including the token comparison and second proposed
 layout. The [idempotence theorem](specs/Formatter.antt#L50) applies
 to that model. The public formatter contract proves that its bytes equal the

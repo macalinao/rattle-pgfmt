@@ -1,4 +1,5 @@
 use crate::lex::{self, append};
+use crate::routine;
 
 ghost { from std.List use map };
 
@@ -11,14 +12,14 @@ pub struct Options {
 }
 
 #[total]
-fn word(bytes: &[u8], spelling: &[u8]) -> bool
+pub(crate) fn word(bytes: &[u8], spelling: &[u8]) -> bool
     ensures { result ≡ specs.same_word bytes.now spelling.now }
 {
     bytes.eq_ignore_ascii_case(spelling)
 }
 
 #[total]
-fn in_words(bytes: &[u8], spellings: &[&[u8]]) -> bool
+pub(crate) fn in_words(bytes: &[u8], spellings: &[&[u8]]) -> bool
     ensures { result ≡ specs.any_word bytes.now (map (λ x. x.now) spellings.now) }
 {
     for spelling in spellings {
@@ -107,7 +108,7 @@ fn line_break(bytes: &[u8]) -> bool
 }
 
 #[total]
-fn significant(mut source: &[u8], remove_comments: bool) -> (u8, &[u8], &[u8])
+pub(crate) fn significant(mut source: &[u8], remove_comments: bool) -> (u8, &[u8], &[u8])
     ensures model {
         (result.0, result.1.now, result.2.now)
           ≡ specs.first_token (2 ^ usize_bits - 1) remove_comments (length source.now) source.now
@@ -134,7 +135,7 @@ fn normalize_byte(fold: bool, byte: u8) -> u8
 }
 
 #[total]
-fn write_token(out: &mut Vec<u8>, kind: u8, fold: bool, token: &[u8])
+pub(crate) fn write_token(out: &mut Vec<u8>, kind: u8, fold: bool, token: &[u8])
     ensures { out.new ≡ out.old ++ specs.token_frame kind fold token.now }
 {
     out.push(kind);
@@ -146,14 +147,14 @@ fn write_token(out: &mut Vec<u8>, kind: u8, fold: bool, token: &[u8])
 }
 
 #[total]
-fn trivia(kind: u8, remove_comments: bool) -> bool
+pub(crate) fn trivia(kind: u8, remove_comments: bool) -> bool
     ensures { result ≡ specs.trivia remove_comments kind }
 {
     kind == lex::SPACE || (remove_comments && comment(kind))
 }
 
 #[total]
-fn fold_style(case: u8, kind: u8) -> bool
+pub(crate) fn fold_style(case: u8, kind: u8) -> bool
     ensures { result ≡ specs.fold case kind }
 {
     case != 0 && kind == lex::WORD
@@ -800,7 +801,7 @@ fn render_unit<'a>(state: &mut LayoutState<'a>, out: &mut Vec<u8>, options: &Opt
 }
 
 #[total]
-fn candidate(mut source: &[u8], options: &Options) -> Vec<u8>
+pub(crate) fn candidate(mut source: &[u8], options: &Options) -> Vec<u8>
     ensures {
         result ≡ specs.render (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
         options.now.spaces options.now.width source.now }
@@ -841,60 +842,75 @@ fn select(
     lex::reassemble(input)
 }
 
-/// Only publish a layout that preserves the scanned tokens and is a fixed point.
+const BODY_NESTING: usize = 32;
+
+#[total]
+fn candidate_with_bodies(input: &[u8], options: &Options) -> Vec<u8>
+    ensures {
+        result ≡ specs.nested_render 32 (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+            options.now.spaces options.now.width input.now
+    }
+{
+    let outer = candidate(input, options);
+    routine::rewrite_bodies(BODY_NESTING, outer.as_slice(), options.spaces, options.width)
+}
+
+/// Only publish a layout that preserves the framed tokens and is a fixed point.
 #[total]
 fn checked_format(input: &[u8], options: &Options) -> Vec<u8>
     ensures model {
-        result ≡ specs.formatted (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+        result ≡ specs.nested_formatted 32 (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
             options.now.spaces options.now.width input.now
     }
     ensures token_stream {
-        specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case result
-          ≡ specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case input.now
+        specs.nested_project 32 (2 ^ usize_bits - 1) options.now.remove_comments options.now.case result
+          ≡ specs.nested_project 32 (2 ^ usize_bits - 1) options.now.remove_comments options.now.case input.now
     }
 {
-    let output = candidate(input, options);
-    let before = signature(input, options.remove_comments, options.case);
-    let after = signature(output.as_slice(), options.remove_comments, options.case);
+    let output = candidate_with_bodies(input, options);
+    let before = routine::nested_signature(BODY_NESTING, input, options.remove_comments, options.case);
+    let after = routine::nested_signature(BODY_NESTING, output.as_slice(), options.remove_comments, options.case);
     let repeated = if before.as_slice() == after.as_slice() {
-        candidate(output.as_slice(), options)
+        candidate_with_bodies(output.as_slice(), options)
     } else {
         Vec::new()
     };
     select(input, output, before.as_slice(), after.as_slice(), repeated.as_slice())
 }
 
-
-/// Format the SQL according to the checked token-preserving fixed-point model.
+/// The outer stream includes exact dollar tags and opaque literals. Recognized
+/// routines preserve their inner significant tokens and exact non-trivia bytes.
 #[total]
 pub fn format(input: &[u8], options: &Options) -> Vec<u8>
     ensures model {
-        result ≡ specs.formatted (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+        result ≡ specs.nested_formatted 32 (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
             options.now.spaces options.now.width input.now
     }
-    ensures token_stream {
-        specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case result
-          ≡ specs.project (2 ^ usize_bits - 1) options.now.remove_comments options.now.case input.now
+    ensures preservation {
+        let view = specs.nested_project 32 (2 ^ usize_bits - 1) options.now.remove_comments options.now.case in
+        let before = view input.now in
+        let after = view result in
+        (specs.outer_frames 0 after ≡ specs.outer_frames 0 before)
+          × (specs.inner_frames 0 after ≡ specs.inner_frames 0 before)
     }
     ensures idempotent {
-        specs.formatted (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
+        specs.nested_formatted 32 (2 ^ usize_bits - 1) options.now.remove_comments options.now.case
             options.now.spaces options.now.width result ≡ result
     }
 {
     checked_format(input, options)
 }
 
-
 /// Report the publication decision without emitting an unchecked proposal.
 #[total]
 pub fn guard_status(input: &[u8], options: &Options) -> &'static [u8] {
-    let proposal = candidate(input, options);
-    let before = signature(input, options.remove_comments, options.case);
-    let after = signature(proposal.as_slice(), options.remove_comments, options.case);
+    let proposal = candidate_with_bodies(input, options);
+    let before = routine::nested_signature(BODY_NESTING, input, options.remove_comments, options.case);
+    let after = routine::nested_signature(BODY_NESTING, proposal.as_slice(), options.remove_comments, options.case);
     if before.as_slice() != after.as_slice() {
         return if proposal.is_empty() { b"passthrough\n" } else { b"token-mismatch\n" };
     }
-    let repeated = candidate(proposal.as_slice(), options);
+    let repeated = candidate_with_bodies(proposal.as_slice(), options);
     if proposal.as_slice() != repeated.as_slice() {
         return b"unstable-proposal\n";
     }

@@ -1,0 +1,222 @@
+use crate::{layout, lex};
+
+const CREATE: u8 = 1;
+const CREATE_OR: u8 = 2;
+const CREATE_OR_REPLACE: u8 = 3;
+const ROUTINE: u8 = 4;
+const OTHER_STATEMENT: u8 = 5;
+const COPY: u8 = 7;
+
+const LANGUAGE: u8 = 1;
+const KNOWN_LANGUAGE: u8 = 2;
+const KNOWN_LANGUAGE_AS: u8 = 3;
+const AS: u8 = 4;
+const OTHER_LANGUAGE: u8 = 5;
+const OTHER_LANGUAGE_AS: u8 = 6;
+
+pub type State = (u8, usize, u8);
+
+#[total]
+fn known_language(kind: u8, name: &[u8]) -> bool
+    ensures { result ≡ specs.known_language kind name.now }
+{
+    (kind == lex::WORD) & layout::in_words(name, &[b"sql", b"plpgsql"])
+}
+
+#[total]
+fn advance_prefix(prefix: u8, kind: u8, token: &[u8]) -> u8
+    ensures { result ≡ specs.routine_prefix prefix kind token.now }
+{
+    if kind != lex::WORD {
+        return OTHER_STATEMENT;
+    }
+    if (prefix == 0) & layout::word(token, b"create") {
+        return CREATE;
+    }
+    if (prefix == CREATE) & layout::word(token, b"or") {
+        return CREATE_OR;
+    }
+    if (prefix == CREATE_OR) & layout::word(token, b"replace") {
+        return CREATE_OR_REPLACE;
+    }
+    if ((prefix == CREATE) | (prefix == CREATE_OR_REPLACE)) & layout::in_words(token, &[b"function", b"procedure"]) {
+        return ROUTINE;
+    }
+    OTHER_STATEMENT
+}
+
+#[total]
+fn advance_attribute(previous: u8, kind: u8, token: &[u8]) -> u8
+    ensures { result ≡ specs.routine_attribute previous kind token.now }
+{
+    if previous == LANGUAGE {
+        return if known_language(kind, token) { KNOWN_LANGUAGE } else { OTHER_LANGUAGE };
+    }
+    if (kind == lex::WORD) & layout::word(token, b"language") {
+        return LANGUAGE;
+    }
+    if (kind == lex::WORD) & layout::word(token, b"as") {
+        if previous == KNOWN_LANGUAGE {
+            return KNOWN_LANGUAGE_AS;
+        }
+        if previous == OTHER_LANGUAGE {
+            return OTHER_LANGUAGE_AS;
+        }
+        return AS;
+    }
+    0
+}
+
+#[total]
+pub fn advance(state: State, kind: u8, token: &[u8]) -> State
+    ensures { result ≡ specs.routine_advance (2 ^ usize_bits - 1) state kind token.now }
+{
+    let (prefix, depth, attribute) = state;
+    if prefix == COPY {
+        if (kind == lex::META) & (token == b"\\.") {
+            return (0, 0, 0);
+        }
+        return state;
+    }
+    if kind == lex::META {
+        let (command, _) = token.split_at(token.len().min(5));
+        if layout::word(command, b"\\copy") {
+            return (COPY, 0, 0);
+        }
+        if prefix == 0 {
+            return state;
+        }
+    }
+    if (prefix == 0) & (kind == lex::WORD) & layout::word(token, b"copy") {
+        return (COPY, 0, 0);
+    }
+    if matches!(kind, lex::SPACE | lex::COMMENT | lex::LINE_COMMENT) {
+        return state;
+    }
+    if (depth == 0) & (token == b";") {
+        return (0, 0, 0);
+    }
+    if prefix != ROUTINE {
+        return (advance_prefix(prefix, kind, token), 0, 0);
+    }
+    if token == b"(" {
+        return (ROUTINE, depth.saturating_add(1), 0);
+    }
+    if token == b")" {
+        return (ROUTINE, depth.saturating_sub(1), 0);
+    }
+    let next = if depth == 0 { advance_attribute(attribute, kind, token) } else { 0 };
+    (ROUTINE, depth, next)
+}
+
+#[total]
+fn language_after_body(rest: &[u8]) -> bool
+    ensures { result ≡ specs.language_after_body (2 ^ usize_bits - 1) rest.now }
+{
+    let (kind, clause, rest) = layout::significant(rest, true);
+    let (name_kind, name, _) = layout::significant(rest, true);
+    (kind == lex::WORD) & layout::word(clause, b"language") & known_language(name_kind, name)
+}
+
+#[total]
+pub fn recognized_body(state: State, kind: u8, rest: &[u8]) -> bool
+    ensures { result ≡ specs.recognized_body (2 ^ usize_bits - 1) state kind rest.now }
+{
+    let (prefix, depth, attribute) = state;
+    if (kind != lex::DOLLAR) | (prefix != ROUTINE) | (depth != 0) {
+        return false;
+    }
+    (attribute == KNOWN_LANGUAGE_AS) || ((attribute == AS) && language_after_body(rest))
+}
+
+#[total]
+pub fn body_tag_size(token: &[u8]) -> usize
+    ensures { result ≡ specs.body_tag_size (2 ^ usize_bits - 1) token.now }
+    ensures fits { result + result ≤ length token.now }
+{
+    let size = lex::dollar_delimiter(token);
+    let close = token.len().saturating_sub(size);
+    if (size == 0) | (close < size) {
+        return 0;
+    }
+    let (open, _) = token.split_at(size.min(token.len()));
+    let (_, ending) = token.split_at(close);
+    if open == ending { size } else { 0 }
+}
+
+/// Framed significant-token stream for the outer SQL and bound routine bodies.
+#[total]
+pub fn nested_signature(depth: usize, mut source: &[u8], remove_comments: bool, case: u8) -> Vec<u8>
+    ensures { result ≡ specs.encode (specs.nested_project depth (2 ^ usize_bits - 1) remove_comments case source.now) }
+{
+    if depth == 0 {
+        return layout::signature(source, remove_comments, case);
+    }
+    let inner_depth = depth - 1;
+    let mut output = Vec::new();
+    let mut state: State = (0, 0, 0);
+    let mut fuel = source.len();
+    'nested_tokens: while fuel != 0 && !source.is_empty() {
+        let (kind, token, rest) = lex::next(source);
+        let size = if recognized_body(state, kind, rest) { body_tag_size(token) } else { 0 };
+        if size != 0 {
+            let (opening, after_opening) = token.split_at(size);
+            let (body, closing) = after_opening.split_at(after_opening.len() - size);
+            layout::write_token(&mut output, 11, false, opening);
+            let inner = nested_signature(inner_depth, body, false, 0);
+            lex::append(&mut output, inner.as_slice());
+            layout::write_token(&mut output, 13, false, closing);
+        } else if !layout::trivia(kind, remove_comments) {
+            layout::write_token(&mut output, kind, layout::fold_style(case, kind), token);
+        }
+        state = advance(state, kind, token);
+        source = rest;
+        fuel -= 1;
+    }
+    output
+}
+
+#[total]
+fn render_body(depth: usize, body: &[u8], spaces: usize, width: usize) -> Vec<u8>
+    ensures {
+        result ≡ specs.rewrite_bodies depth (2 ^ usize_bits - 1) spaces width
+          (specs.render (2 ^ usize_bits - 1) false 0 spaces width body.now)
+    }
+{
+    let options = layout::Options { spaces, width, case: 0, remove_comments: false };
+    let formatted = layout::candidate(body, &options);
+    rewrite_bodies(depth, formatted.as_slice(), spaces, width)
+}
+
+#[total]
+pub fn rewrite_bodies(depth: usize, mut source: &[u8], spaces: usize, width: usize) -> Vec<u8>
+    ensures { result ≡ specs.rewrite_bodies depth (2 ^ usize_bits - 1) spaces width source.now }
+{
+    let mut output = Vec::new();
+    if depth == 0 {
+        lex::append(&mut output, source);
+        return output;
+    }
+    let inner_depth = depth - 1;
+    let mut state: State = (0, 0, 0);
+    let mut fuel = source.len();
+    'body_tokens: while fuel != 0 && !source.is_empty() {
+        let (kind, token, rest) = lex::next(source);
+        let size = if recognized_body(state, kind, rest) { body_tag_size(token) } else { 0 };
+        if size != 0 {
+            let (opening, after_opening) = token.split_at(size);
+            let (body, closing) = after_opening.split_at(after_opening.len() - size);
+            let formatted = render_body(inner_depth, body, spaces, width);
+            lex::append(&mut output, opening);
+            output.push(b'\n');
+            lex::append(&mut output, formatted.as_slice());
+            lex::append(&mut output, closing);
+        } else {
+            lex::append(&mut output, token);
+        }
+        state = advance(state, kind, token);
+        source = rest;
+        fuel -= 1;
+    }
+    output
+}

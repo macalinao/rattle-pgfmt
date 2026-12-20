@@ -1,7 +1,10 @@
-from RattleGenerated.Prelude use ThisTarget, Bool, false, true, cond, usize_bits, length, ◌<◌, ◌^◌, ◌-◌, inl, inr
+from RattleGenerated.Prelude use ThisTarget, Bool, ℕ, false, true, cond, usize_bits, length, ◌<◌, ◌^◌, ◌-◌, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Rattle.pgfmt.specs.Routine use encoded-routine-step, rewrite-routine-step, encode-body-frames, rewrite_bodies, nested_project, recognized_body, body_tag_size
+from Rattle.pgfmt.specs.Projection use encode-head, fold
 from Rattle.pgfmt.crate.needs use
+    routine-nested_signature-nested_tokens-preserved-goal, routine-rewrite_bodies-body_tokens-preserved-goal,
     lex-at-returns-goal, layout-checked_format-returns-clause-token_stream-goal,
     layout-signature-tokens-preserved-goal, layout-word-returns-goal,
     layout-significant-returns-then-not-trivia-clause-model-goal, layout-significant-look-preserved-goal,
@@ -17,8 +20,8 @@ from Rattle.pgfmt.crate.needs use
     layout-copy_stdin-scan-preserved-goal, layout-copy_stdin-returns-goal,
     layout-candidate-returns-goal, layout-candidate-returns-then-not-applied-goal, layout-candidate-render-preserved-goal
 from Rattle.pgfmt.specs.Copy use copy-extent-done, copy-extent-step, copy-stdin-empty, copy-stdin-step
-from Rattle.pgfmt.specs.Layout use applied-abort, applied-continue, render-done, render-step
-from Rattle.pgfmt.specs.Formatter use formatted-idempotent, short_circuit
+from Rattle.pgfmt.specs.Layout use render, applied-abort, applied-continue, render-done, render-step
+from Rattle.pgfmt.specs.Formatter use nested-formatted-idempotent, short_circuit
 from Rattle.pgfmt.specs.Words use same_word, same-word-law
 from Rattle.pgfmt.specs.Lookahead use Looking, first_token, first-token-done, first-token-step, rows-tail-done, rows-tail-step
 from Rattle.pgfmt.specs.Lexical use
@@ -28,7 +31,7 @@ from Rattle.pgfmt.specs.Tokens use encode-injective
 from Rattle.pgfmt.specs.Projection use encoded-stream-done, encoded-stream-step, project, trivia
 from Rattle.pgfmt.specs.RenderBytes use padding-step, padding-zero
 from native.List use length-eq-zero_iff, get_elem?-eq-get_or, get_or-eq_default, lengths, take-append-drop
-from std.List use append-nil, append_assoc
+from std.List use List, append-nil, append_assoc
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use auto, with_lists
 
@@ -113,11 +116,11 @@ layout-checked_format-returns-clause-token_stream k =
     elim k.select.ensures.checked [
         inl original ↦ rw original refl
       | inr chosen ↦
-          let view = project (2 ^ usize_bits - 1) k.args.options.now.remove_comments k.args.options.now.case in
-          let after-proof = rw k.as_slice.ensures.value at k.signature-after.ensures.value in
+          let view = nested_project 32 (2 ^ usize_bits - 1) k.args.options.now.remove_comments k.args.options.now.case in
+          let after-proof = rw k.as_slice.ensures.value at k.nested_signature-after.ensures.value in
           let equality = sym after-proof ∙ sym k.as_slice-5.ensures.value ∙ sym chosen.1
-              ∙ k.as_slice-4.ensures.value ∙ k.signature-before.ensures.value in
-          rw chosen.0 (encode-injective (view k.candidate-output.result) (view k.args.input.now) equality)
+              ∙ k.as_slice-4.ensures.value ∙ k.nested_signature-before.ensures.value in
+          rw chosen.0 (encode-injective (view k.candidate_with_bodies-output.result) (view k.args.input.now) equality)
     ]
 
 pub layout-signature-tokens-preserved {𝓁} : layout-signature-tokens-preserved-goal {𝓁}
@@ -328,3 +331,79 @@ layout-copy_stdin-returns k =
       ] in
     let done = copy-stdin-empty (2 ^ usize_bits - 1) k.scan.fuel k.scan.from in
     grind only (rw ((length-eq-zero_iff k.scan.source.now).0 empty) at k.scan.invariant.1, done)
+
+pub routine-nested_signature-nested_tokens-preserved {𝓁} :
+    routine-nested_signature-nested_tokens-preserved-goal {𝓁}
+routine-nested_signature-nested_tokens-preserved k =
+    let cap = 2 ^ usize_bits - 1 in
+    let child = nested_project k.inner_depth.result cap false 0 in
+    let nonempty : 0 < length k.nested_tokens.source.now =
+      grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let positive : 0 < k.nested_tokens.fuel = omega only (k.if-fuel-ne0.is) in
+    let model = k.next-kind.ensures.model in
+    let recurrence = encoded-routine-step child cap k.args.remove_comments k.args.case
+        k.nested_tokens.fuel k.nested_tokens.state k.nested_tokens.source.now positive nonempty in
+    let step = rw (← ap (λ x. x.0) model, ← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
+    let size_eq : k.if-recognized_body.size ≡
+      cond (recognized_body cap k.nested_tokens.state k.next-kind.result.0 k.next-kind.result.2.now)
+        (body_tag_size cap k.next-kind.result.1.now) 0 =
+      elim k.if-recognized_body.branch [
+        inl matched ↦ grind only (k.recognized_body.ensures.value, matched.if-recognized_body.is, matched.size-is, matched.body_tag_size-size.ensures.value)
+      | inr declined ↦ grind only (k.recognized_body.ensures.value, declined.if-recognized_body.is, declined.size-is)
+      ] in
+    (omega only (k.fuel.is, k.nested_tokens.invariant.0, k.next-kind.ensures.progress nonempty),
+    elim k.if-size-ne0.branch [
+      inl framed ↦
+        let frames = encode-body-frames child k.if-recognized_body.size k.next-kind.result.1.now in
+        grind only (step, size_eq, frames, k.nested_tokens.invariant.1, k.fuel.is, k.advance-state.ensures.value,
+          framed.if-size-ne0.is, framed.split_at-opening.ensures.front, framed.split_at-opening.ensures.rest,
+          framed.len.ensures.value, framed.split_at-body.ensures.front, framed.split_at-body.ensures.rest,
+          framed.write_token.ensures.value, framed.nested_signature-inner.ensures.value, framed.as_slice.ensures.value,
+          framed.append.ensures.value, framed.write_token-then-size-ne0.ensures.value, framed.output-is, append_assoc)
+    | inr raw ↦
+        let head = encode-head (trivia k.args.remove_comments k.next-kind.result.0)
+          k.next-kind.result.0 (fold k.args.case k.next-kind.result.0) k.next-kind.result.1.now in
+        elim raw.if-not-trivia.branch [
+          inl kept ↦ grind only (step, size_eq, head, k.nested_tokens.invariant.1, k.fuel.is,
+            k.advance-state.ensures.value, raw.if-size-ne0.is, raw.trivia.ensures.value, raw.output-is,
+            kept.if-not-trivia.is, kept.output-is, kept.fold_style.ensures.value,
+            kept.write_token-then-not-trivia.ensures.value, append_assoc)
+        | inr skipped ↦ grind only (step, size_eq, head, k.nested_tokens.invariant.1, k.fuel.is,
+            k.advance-state.ensures.value, raw.if-size-ne0.is, raw.trivia.ensures.value, raw.output-is,
+            skipped.if-not-trivia.is, skipped.output-is)
+        ]
+    ])
+
+pub routine-rewrite_bodies-body_tokens-preserved {𝓁} :
+    routine-rewrite_bodies-body_tokens-preserved-goal {𝓁}
+routine-rewrite_bodies-body_tokens-preserved k =
+    let cap = 2 ^ usize_bits - 1 in
+    let propose : List ℕ → List ℕ = λ body.
+      rewrite_bodies k.inner_depth.result cap k.args.spaces k.args.width
+        (render cap false 0 k.args.spaces k.args.width body) in
+    let nonempty : 0 < length k.body_tokens.source.now =
+      grind only (k.is_empty.ensures.value, k.if-not-is_empty.is) in
+    let positive : 0 < k.body_tokens.fuel = omega only (k.if-fuel-ne0.is) in
+    let model = k.next-kind.ensures.model in
+    let recurrence = rewrite-routine-step propose cap
+        k.body_tokens.fuel k.body_tokens.state k.body_tokens.source.now positive nonempty in
+    let step = rw (← ap (λ x. x.0) model, ← ap (λ x. x.1) model, ← ap (λ x. x.2) model) at recurrence in
+    let size_eq : k.if-recognized_body.size ≡
+      cond (recognized_body cap k.body_tokens.state k.next-kind.result.0 k.next-kind.result.2.now)
+        (body_tag_size cap k.next-kind.result.1.now) 0 =
+      elim k.if-recognized_body.branch [
+        inl matched ↦ grind only (k.recognized_body.ensures.value, matched.if-recognized_body.is, matched.size-is, matched.body_tag_size-size.ensures.value)
+      | inr declined ↦ grind only (k.recognized_body.ensures.value, declined.if-recognized_body.is, declined.size-is)
+      ] in
+    (omega only (k.fuel.is, k.body_tokens.invariant.0, k.next-kind.ensures.progress nonempty),
+    elim k.if-size-ne0.branch [
+      inl framed ↦ grind only (step, size_eq, k.body_tokens.invariant.1, k.fuel.is, k.advance-state.ensures.value,
+        framed.if-size-ne0.is, framed.split_at-opening.ensures.front, framed.split_at-opening.ensures.rest,
+        framed.len.ensures.value, framed.split_at-body.ensures.front, framed.split_at-body.ensures.rest,
+        framed.render_body-formatted.ensures.value, framed.as_slice.ensures.value,
+        framed.append-then-size-ne0.ensures.value, framed.push.ensures.value,
+        framed.append-then-size-ne0-2.ensures.value, framed.append-then-size-ne0-3.ensures.value,
+        framed.output-is, append_assoc)
+    | inr raw ↦ grind only (step, size_eq, k.body_tokens.invariant.1, k.fuel.is, k.advance-state.ensures.value,
+        raw.if-size-ne0.is, raw.append-else-size-ne0.ensures.value, raw.output-is, append_assoc)
+    ])

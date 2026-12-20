@@ -2,6 +2,7 @@
 
 mod layout;
 mod lex;
+mod routine;
 
 use std::io::{self, Read, Write};
 
@@ -82,7 +83,7 @@ fn main() -> u8 {
             };
         }
         Mode::Format => layout::format(input.as_slice(), &options),
-        Mode::Tokens => layout::signature(input.as_slice(), options.remove_comments, options.case),
+        Mode::Tokens => routine::nested_signature(32, input.as_slice(), options.remove_comments, options.case),
         Mode::Reassemble => lex::reassemble(input.as_slice()),
     };
     if io::stdout().write_all(output.as_slice()).is_err() {

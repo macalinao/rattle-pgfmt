@@ -171,7 +171,7 @@ fn comment(bytes: &[u8]) -> usize
 }
 
 #[total]
-fn dollar_delimiter(bytes: &[u8]) -> usize
+pub(crate) fn dollar_delimiter(bytes: &[u8]) -> usize
     ensures { result ≡ specs.dollar_tag bytes.now (2 ^ usize_bits - 1) }
 {
     let first = at(bytes, 1);

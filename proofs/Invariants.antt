@@ -17,6 +17,14 @@ from Rattle.pgfmt.specs.Projection use encoded_stream
 from Rattle.pgfmt.specs.RenderBytes use has_line_break, padding, style_bytes
 from Rattle.pgfmt.specs.Tokens use normalized_payload, token_frame
 
+from Rattle.pgfmt.crate.given use routine-nested_signature-given, routine-rewrite_bodies-given
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from RattleOwnership.References use RefValue
+from std.Bool use Bool
+from std.List use List
+from Rattle.pgfmt.specs.Routine use encoded_routine_stream, nested_project, rewrite_bodies, rewrite_routine_tokens
+from Rattle.pgfmt.specs.Tokens use encode
+
 abbrev pub lex-prefix {𝓁} : lex-prefix-given {𝓁, _}
 lex-prefix = record {
   loop-index = λ now.
@@ -162,4 +170,37 @@ layout-copy_stdin = record {
     × (copy_stdin (2 ^ usize_bits - 1) now.fuel now.from now.source.now
         ≡ copy_stdin (2 ^ usize_bits - 1) (length now.args.source.now) false now.args.source.now);
   scan-measure = λ now. now.fuel;
+}
+
+abbrev pub routine-nested_signature-size : ℕ → RefValue (List ℕ) → Bool → ℕ → ℕ
+routine-nested_signature-size depth _ _ _ = depth
+
+abbrev pub routine-nested_signature {𝓁} : routine-nested_signature-given {𝓁, _}
+routine-nested_signature = record {
+  nested_tokens = λ now.
+    (length now.source.now ≤ now.fuel)
+    × (now.output ++ encoded_routine_stream (nested_project now.inner_depth (2 ^ usize_bits - 1) false 0)
+         (2 ^ usize_bits - 1) now.remove_comments now.case now.fuel now.state now.source.now
+      ≡ encode (nested_project now.args.depth (2 ^ usize_bits - 1)
+         now.args.remove_comments now.args.case now.args.source.now));
+  nested_tokens-measure = λ now. now.fuel;
+}
+
+abbrev pub routine-render_body-size : ℕ → RefValue (List ℕ) → ℕ → ℕ → ℕ
+routine-render_body-size depth _ _ _ = 2 * depth + 1
+
+abbrev pub routine-rewrite_bodies-size : ℕ → RefValue (List ℕ) → ℕ → ℕ → ℕ
+routine-rewrite_bodies-size depth _ _ _ = 2 * depth
+
+abbrev pub routine-rewrite_bodies {𝓁} : routine-rewrite_bodies-given {𝓁, _}
+routine-rewrite_bodies = record {
+  body_tokens = λ now.
+    let cap = 2 ^ usize_bits - 1 in
+    let propose : List ℕ → List ℕ = λ body.
+      rewrite_bodies now.inner_depth cap now.spaces now.width (render cap false 0 now.spaces now.width body)
+    in
+    (length now.source.now ≤ now.fuel)
+    × (now.output ++ rewrite_routine_tokens propose cap now.fuel now.state now.source.now
+      ≡ rewrite_bodies now.args.depth cap now.args.spaces now.args.width now.args.source.now);
+  body_tokens-measure = λ now. now.fuel;
 }

@@ -1,0 +1,229 @@
+from Prim.Native.Nat use ℕ, min, suc, zero, ◌+◌, ◌-◌, ◌<◌
+from Rattle.pgfmt.specs.Lexical use dollar_tag, lex_step
+from Rattle.pgfmt.specs.Layout use render
+from Rattle.pgfmt.specs.Lookahead use first_token
+from Rattle.pgfmt.specs.Words use any_word, bytes_equal, same_word
+from native.Bool use eqb, ltb
+from native.List use drop, length, length-eq-zero_iff, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, append-nil, map-id, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Rattle.pgfmt.specs.Projection use project, stream_head
+from Rattle.pgfmt.specs.Tokens use Token, encode, encode-append, encode-exact-one, token_frame
+from text.TextBytes use bytes
+
+-- The state tracks the CREATE prefix, parenthesis depth and the immediately
+-- preceding top-level routine attributes. Comments and whitespace are trivia.
+abbrev pub RoutineState : Type 0
+RoutineState = ℕ × ℕ × ℕ
+
+abbrev pub routine_initial : RoutineState
+routine_initial = (0, 0, 0)
+
+abbrev pub known_language : ℕ → List ℕ → Bool
+known_language kind token = eqb kind 1 && any_word token [ bytes "sql", bytes "plpgsql" ]
+
+abbrev pub routine_prefix : ℕ → ℕ → List ℕ → ℕ
+routine_prefix prefix kind token =
+    cond (eqb kind 1)
+      (cond (eqb prefix 0 && same_word token (bytes "create")) 1
+      (cond (eqb prefix 1 && same_word token (bytes "or")) 2
+      (cond (eqb prefix 2 && same_word token (bytes "replace")) 3
+      (cond ((eqb prefix 1 || eqb prefix 3) && any_word token [ bytes "function", bytes "procedure" ]) 4 5))))
+      5
+
+abbrev pub routine_attribute : ℕ → ℕ → List ℕ → ℕ
+routine_attribute attribute kind token =
+    cond (eqb attribute 1) (cond (known_language kind token) 2 5)
+      (cond (eqb kind 1 && same_word token (bytes "language")) 1
+      (cond (eqb kind 1 && same_word token (bytes "as"))
+        (cond (eqb attribute 2) 3 (cond (eqb attribute 5) 6 4))
+        0))
+
+abbrev pub routine_advance : ℕ → RoutineState → ℕ → List ℕ → RoutineState
+routine_advance cap current kind token =
+    let (prefix, depth, attribute) = current in
+    cond (eqb prefix 7)
+      (cond (eqb kind 5 && bytes_equal token (bytes "\\.")) routine_initial current)
+      (cond ((eqb kind 5 && same_word (take 5 token) (bytes "\\copy")) ||
+             (eqb prefix 0 && eqb kind 1 && same_word token (bytes "copy"))) (7, 0, 0)
+      (cond (eqb kind 0 || eqb kind 3 || eqb kind 4 || (eqb kind 5 && eqb prefix 0)) current
+      (cond (eqb depth 0 && bytes_equal token (bytes ";")) routine_initial
+      (cond (eqb prefix 4)
+        (cond (bytes_equal token (bytes "(")) (4, min cap (depth + 1), 0)
+        (cond (bytes_equal token (bytes ")")) (4, depth - 1, 0)
+        (4, depth, cond (eqb depth 0) (routine_attribute attribute kind token) 0)))
+        (routine_prefix prefix kind token, 0, 0)))))
+
+abbrev pub language_after_body : ℕ → List ℕ → Bool
+language_after_body cap rest =
+    let clause = first_token cap true (length rest) rest in
+    let name = first_token cap true (length clause.2) clause.2 in
+    eqb clause.0 1 && same_word clause.1 (bytes "language") && known_language name.0 name.1
+
+abbrev pub recognized_body : ℕ → RoutineState → ℕ → List ℕ → Bool
+recognized_body cap state kind rest =
+    let (prefix, depth, attribute) = state in
+    eqb kind 10 && eqb prefix 4 && eqb depth 0 &&
+      (eqb attribute 3 || (eqb attribute 4 && language_after_body cap rest))
+
+-- The scanner also labels unterminated dollar runs. Require a closing
+-- delimiter with the same spelling before treating the token as a body.
+abbrev pub body_tag_size : ℕ → List ℕ → ℕ
+body_tag_size cap token =
+    let size = dollar_tag token cap in
+    let close = length token - size in
+    cond (not (eqb size 0) && not (ltb close size) &&
+      bytes_equal (take size token) (drop close token)) size 0
+
+-- Ordinary lexer kinds occupy 0 through 10. A recognized body expands into
+-- three frames, making its exact tags and its child token stream independent
+-- of the outer token stream and of every adjacent frame.
+abbrev pub body_frames : (List ℕ → List Token) → ℕ → List ℕ → List Token
+body_frames child size token =
+    let tail = drop size token in
+    let body_size = length tail - size in
+    [ (11, take size token) ] ++ child (take body_size tail) ++ [ (13, drop body_size tail) ]
+
+abbrev pub routine_frames :
+    (List ℕ → List Token) → ℕ → Bool → ℕ → RoutineState → ℕ → List ℕ → List ℕ → List Token
+routine_frames child cap remove case state kind token rest =
+    let size = cond (recognized_body cap state kind rest) (body_tag_size cap token) 0 in
+    cond (eqb size 0) (stream_head remove case kind token) (body_frames child size token)
+
+abbrev pub routine_stream :
+    (List ℕ → List Token) → ℕ → Bool → ℕ → ℕ → RoutineState → List ℕ → List Token
+routine_stream _ _ _ _ zero _ _ = []
+routine_stream _ _ _ _ (suc _) _ [] = []
+routine_stream child cap remove case (suc fuel) state (b ∷ bs) =
+    let next = lex_step (b ∷ bs) cap in
+    routine_frames child cap remove case state next.0 next.1 next.2 ++
+    routine_stream child cap remove case fuel (routine_advance cap state next.0 next.1) next.2
+
+abbrev pub nested_project : ℕ → ℕ → Bool → ℕ → List ℕ → List Token
+nested_project zero cap remove case source = project cap remove case source
+nested_project (suc depth) cap remove case source =
+    routine_stream (nested_project depth cap false 0) cap remove case (length source) routine_initial source
+
+abbrev pub nesting : ℕ → Token → ℕ
+nesting depth entry =
+    cond (eqb entry.0 11) (depth + 1) (cond (eqb entry.0 13) (depth - 1) depth)
+
+abbrev pub outer_frames : ℕ → List Token → List Token
+outer_frames _ [] = []
+outer_frames depth (entry ∷ rest) =
+    let next = nesting depth entry in
+    cond (eqb depth 0 || eqb next 0) (entry ∷ outer_frames next rest) (outer_frames next rest)
+
+abbrev pub inner_frames : ℕ → List Token → List Token
+inner_frames _ [] = []
+inner_frames depth (entry ∷ rest) =
+    let next = nesting depth entry in
+    cond (eqb depth 0 || eqb next 0) (inner_frames next rest) (entry ∷ inner_frames next rest)
+
+pub nested-frames-preserved : (left right : List Token) → left ≡ right →
+    (outer_frames 0 left ≡ outer_frames 0 right) × (inner_frames 0 left ≡ inner_frames 0 right)
+nested-frames-preserved _ _ same = (ap (outer_frames 0) same, ap (inner_frames 0) same)
+
+abbrev pub encoded_routine_stream :
+    (List ℕ → List Token) → ℕ → Bool → ℕ → ℕ → RoutineState → List ℕ → List ℕ
+encoded_routine_stream child cap remove case fuel state source =
+    encode (routine_stream child cap remove case fuel state source)
+
+pub routine-stream-empty :
+    (child : List ℕ → List Token) (cap : ℕ) (remove : Bool) (case fuel : ℕ) (state : RoutineState)
+    → routine_stream child cap remove case fuel state [] ≡ []
+routine-stream-empty _ _ _ _ zero _ = refl
+routine-stream-empty _ _ _ _ (suc _) _ = refl
+
+pub encoded-routine-empty :
+    (child : List ℕ → List Token) (cap : ℕ) (remove : Bool) (case fuel : ℕ) (state : RoutineState) (source : List ℕ)
+    → length source ≡ 0 → encoded_routine_stream child cap remove case fuel state source ≡ []
+encoded-routine-empty child cap remove case fuel state source empty =
+    rw ((length-eq-zero_iff source).0 empty) (ap encode (routine-stream-empty child cap remove case fuel state))
+
+pub encoded-routine-step :
+    (child : List ℕ → List Token) (cap : ℕ) (remove : Bool) (case fuel : ℕ) (state : RoutineState) (source : List ℕ)
+    → 0 < fuel → 0 < length source
+    → let next = lex_step source cap in
+      encoded_routine_stream child cap remove case fuel state source ≡
+        encode (routine_frames child cap remove case state next.0 next.1 next.2)
+          ++ encoded_routine_stream child cap remove case (fuel - 1) (routine_advance cap state next.0 next.1) next.2
+encoded-routine-step _ _ _ _ zero _ _ positive _ = absurd (omega positive)
+encoded-routine-step _ _ _ _ (suc _) _ [] _ nonempty = absurd (omega nonempty)
+encoded-routine-step child cap remove case (suc fuel) state (b ∷ bs) _ _ =
+    let next = lex_step (b ∷ bs) cap in
+    let prev : suc fuel - 1 ≡ fuel = omega in
+    rw prev (encode-append (routine_frames child cap remove case state next.0 next.1 next.2)
+      (routine_stream child cap remove case fuel (routine_advance cap state next.0 next.1) next.2))
+
+abbrev pub body_replacement :
+    (List ℕ → List ℕ) → ℕ → List ℕ → List ℕ
+body_replacement propose size token =
+    let tail = drop size token in
+    let body_size = length tail - size in
+    take size token ++ [ 10 ] ++ propose (take body_size tail) ++ drop body_size tail
+
+abbrev pub rewrite_routine_tokens :
+    (List ℕ → List ℕ) → ℕ → ℕ → RoutineState → List ℕ → List ℕ
+rewrite_routine_tokens _ _ zero _ _ = []
+rewrite_routine_tokens _ _ (suc _) _ [] = []
+rewrite_routine_tokens propose cap (suc fuel) state (b ∷ bs) =
+    let next = lex_step (b ∷ bs) cap in
+    let size = cond (recognized_body cap state next.0 next.2) (body_tag_size cap next.1) 0 in
+    cond (eqb size 0) next.1 (body_replacement propose size next.1) ++
+      rewrite_routine_tokens propose cap fuel (routine_advance cap state next.0 next.1) next.2
+
+abbrev pub rewrite_bodies : ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+rewrite_bodies zero _ _ _ source = source
+rewrite_bodies (suc depth) cap spaces width source =
+    let propose : List ℕ → List ℕ = λ body.
+      rewrite_bodies depth cap spaces width (render cap false 0 spaces width body)
+    in rewrite_routine_tokens propose cap (length source) routine_initial source
+
+abbrev pub nested_render : ℕ → ℕ → Bool → ℕ → ℕ → ℕ → List ℕ → List ℕ
+nested_render depth cap remove case spaces width source =
+    rewrite_bodies depth cap spaces width (render cap remove case spaces width source)
+
+pub encode-body-frames : (child : List ℕ → List Token) (size : ℕ) (token : List ℕ)
+    → let tail = drop size token in
+      let count = length tail - size in
+      encode (body_frames child size token) ≡
+        token_frame 11 false (take size token) ++
+        (encode (child (take count tail)) ++ token_frame 13 false (drop count tail))
+encode-body-frames child size token =
+    let tail = drop size token in
+    let count = length tail - size in
+    encode-append [ (11, take size token) ] (child (take count tail) ++ [ (13, drop count tail) ])
+    ∙ ap (λ bytes. encode [ (11, take size token) ] ++ bytes)
+        (encode-append (child (take count tail)) [ (13, drop count tail) ])
+    ∙ ap (λ opening. opening ++ (encode (child (take count tail)) ++ encode [ (13, drop count tail) ]))
+        (encode-exact-one 11 (take size token))
+    ∙ ap (λ closing. token_frame 11 false (take size token) ++ (encode (child (take count tail)) ++ closing))
+        (encode-exact-one 13 (drop count tail))
+
+pub rewrite-routine-empty :
+    (propose : List ℕ → List ℕ) (cap fuel : ℕ) (state : RoutineState) →
+    rewrite_routine_tokens propose cap fuel state [] ≡ []
+rewrite-routine-empty _ _ zero _ = refl
+rewrite-routine-empty _ _ (suc _) _ = refl
+
+pub rewrite-routine-done :
+    (propose : List ℕ → List ℕ) (cap fuel : ℕ) (state : RoutineState) (source : List ℕ) →
+    length source ≡ 0 → rewrite_routine_tokens propose cap fuel state source ≡ []
+rewrite-routine-done propose cap fuel state source empty =
+    rw ((length-eq-zero_iff source).0 empty) (rewrite-routine-empty propose cap fuel state)
+
+pub rewrite-routine-step :
+    (propose : List ℕ → List ℕ) (cap fuel : ℕ) (state : RoutineState) (source : List ℕ)
+    → 0 < fuel → 0 < length source
+    → let next = lex_step source cap in
+      let size = cond (recognized_body cap state next.0 next.2) (body_tag_size cap next.1) 0 in
+      rewrite_routine_tokens propose cap fuel state source ≡
+        cond (eqb size 0) next.1 (body_replacement propose size next.1) ++
+          rewrite_routine_tokens propose cap (fuel - 1) (routine_advance cap state next.0 next.1) next.2
+rewrite-routine-step _ _ zero _ _ positive _ = absurd (omega positive)
+rewrite-routine-step _ _ (suc _) _ [] _ nonempty = absurd (omega nonempty)
+rewrite-routine-step _ _ (suc fuel) _ (_ ∷ _) _ _ =
+    let prev : suc fuel - 1 ≡ fuel = omega in
+    rw prev refl

@@ -4,6 +4,7 @@ from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.pgfmt.specs.Guard use guard, idempotent, keep
 from Rattle.pgfmt.specs.Layout use render
 from Rattle.pgfmt.specs.Projection use project
+from Rattle.pgfmt.specs.Routine use nested_project, nested_render
 from Rattle.pgfmt.specs.Tokens use encode
 from native.Bool use eqb, eqb-eq-true_iff
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -20,28 +21,48 @@ abbrev pub publish : (original proposal before after repeated : Bytes) → Bytes
 publish original proposal before after repeated =
     keep (equal_bytes before after && equal_bytes proposal repeated) original proposal
 
-abbrev accepted :
-    (Bytes → Bytes) → ℕ → Bool → ℕ → Bytes → Bytes → Bool
-accepted propose cap remove style original draft =
-    let view : Bytes → Bytes = λ bytes. encode (project cap remove style bytes) in
+abbrev accepted : (Bytes → Bytes) → (Bytes → Bytes) → Bytes → Bytes → Bool
+accepted propose view original draft =
     equal_bytes (view original) (view draft) && equal_bytes draft (propose draft)
+
+abbrev pub format_with_view : (Bytes → Bytes) → (Bytes → Bytes) → Bytes → Bytes
+format_with_view propose view = guard propose (accepted propose view)
 
 abbrev pub format_with : (Bytes → Bytes) → ℕ → Bool → ℕ → Bytes → Bytes
 format_with propose cap remove style =
-    guard propose (accepted propose cap remove style)
+    format_with_view propose (λ bytes. encode (project cap remove style bytes))
 
-pub format_with-idempotent :
-    (propose : Bytes → Bytes) (cap : ℕ) (remove : Bool) (style : ℕ) (source : Bytes)
-    → format_with propose cap remove style (format_with propose cap remove style source)
-        ≡ format_with propose cap remove style source
-format_with-idempotent propose cap remove style source =
-    idempotent propose (accepted propose cap remove style)
+pub format-with-view-idempotent :
+    (propose view : Bytes → Bytes) (source : Bytes)
+    → format_with_view propose view (format_with_view propose view source) ≡ format_with_view propose view source
+format-with-view-idempotent propose view source =
+    idempotent propose (accepted propose view)
       (λ original draft ok.
         let same : list_eq eqb draft (propose draft) ≡ true =
           rw (← nat_eq_is_eqb) (grind only (ok)) in
         sym (same_if_list_eq eqb draft (propose draft) same
           (λ x y comparison. (eqb-eq-true_iff x y).0 comparison)))
       source
+
+pub format_with-idempotent :
+    (propose : Bytes → Bytes) (cap : ℕ) (remove : Bool) (style : ℕ) (source : Bytes)
+    → format_with propose cap remove style (format_with propose cap remove style source)
+        ≡ format_with propose cap remove style source
+format_with-idempotent propose cap remove style source =
+    format-with-view-idempotent propose (λ bytes. encode (project cap remove style bytes)) source
+
+abbrev pub nested_formatted : ℕ → ℕ → Bool → ℕ → ℕ → ℕ → Bytes → Bytes
+nested_formatted depth cap remove style spaces width =
+    format_with_view (nested_render depth cap remove style spaces width)
+      (λ bytes. encode (nested_project depth cap remove style bytes))
+
+pub nested-formatted-idempotent :
+    (depth cap : ℕ) (remove : Bool) (style spaces width : ℕ) (source : Bytes)
+    → nested_formatted depth cap remove style spaces width (nested_formatted depth cap remove style spaces width source)
+        ≡ nested_formatted depth cap remove style spaces width source
+nested-formatted-idempotent depth cap remove style spaces width source =
+    format-with-view-idempotent (nested_render depth cap remove style spaces width)
+      (λ bytes. encode (nested_project depth cap remove style bytes)) source
 
 abbrev pub formatted : ℕ → Bool → ℕ → ℕ → ℕ → Bytes → Bytes
 formatted cap remove style spaces width =

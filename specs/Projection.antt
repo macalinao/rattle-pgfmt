@@ -55,7 +55,7 @@ encoded-stream-done cap remove style fuel source empty =
     let source-empty = (length-eq-zero_iff source).0 empty in
     rw source-empty (ap encode (stream-empty cap remove style fuel))
 
-encode-head :
+pub encode-head :
     (skip : Bool) (kind : ℕ) (convert : Bool) (spelling : List ℕ)
     → encode (cond skip [] [ (kind, map (normalize_byte convert) spelling) ])
     ≡ cond skip [] (token_frame kind convert spelling)

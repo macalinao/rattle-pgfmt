@@ -2,8 +2,8 @@
 -- 1 and ends with 0, so arbitrary payload bytes cannot blur token boundaries.
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Text.Char use to_ascii_lowercase
-from std.Bool use Bool, cond
-from std.List use List, append-nil, append_assoc, cons≢nil, map, [], ◌++◌, ◌∷◌
+from std.Bool use Bool, cond, false
+from std.List use List, append-nil, append_assoc, cons≢nil, map, map-id, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev pub Token : Type 0
@@ -81,3 +81,7 @@ pub observed-streams-equal : (before after : List ℕ)
     → encode input ≡ before → encode output ≡ after → input ≡ output
 observed-streams-equal before after equal input output first second =
     encode-injective input output (first ∙ equal ∙ sym second)
+
+pub encode-exact-one : (kind : ℕ) (spelling : List ℕ)
+    → encode [ (kind, spelling) ] ≡ token_frame kind false spelling
+encode-exact-one kind spelling = rw (map-id spelling, append-nil) refl

@@ -11,7 +11,7 @@ pub mod Projection
 pub from Rattle.pgfmt.specs.Projection use encoded_stream, fold, project, trivia
 
 pub mod Formatter
-pub from Rattle.pgfmt.specs.Formatter use publish, formatted, formatted-idempotent
+pub from Rattle.pgfmt.specs.Formatter use publish, formatted, formatted-idempotent, nested_formatted, nested-formatted-idempotent
 
 pub mod RenderBytes
 pub from Rattle.pgfmt.specs.RenderBytes use style_byte, style_bytes, spaces_for, padding, has_line_break
@@ -29,3 +29,7 @@ pub from Rattle.pgfmt.specs.Layout use
 
 pub mod Copy
 pub from Rattle.pgfmt.specs.Copy use copy_extent, copy_stdin, copy_marker, newline_byte
+
+pub mod Routine
+pub from Rattle.pgfmt.specs.Routine use nested_render, outer_frames, inner_frames, rewrite_bodies, rewrite_routine_tokens, RoutineState, routine_initial, known_language, routine_prefix,
+    routine_attribute, routine_advance, language_after_body, recognized_body, body_tag_size, nested_project, routine_frames, encoded_routine_stream

@@ -42,7 +42,7 @@ def run(command, source, timeout):
     return result.stdout, None
 
 
-def tokens(source):
+def tokens(source, *, fold_keywords=True):
     try:
         text, encoding = source.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
@@ -51,12 +51,73 @@ def tokens(source):
         result = []
         for token in scan(text):
             spelling = text[token.start : token.end + 1]
-            if token.kind != "NO_KEYWORD":
+            if fold_keywords and token.kind != "NO_KEYWORD":
                 spelling = spelling.lower()
             result.append((token.name, spelling.encode(encoding)))
         return result
     except (ParseError, ValueError):
         return None
+
+
+def routine_start(words, body_index):
+    """Find the routine header within this SQL statement, ignoring prior psql lines."""
+    depth = 0
+    for start in range(body_index - 1, -1, -1):
+        word = words[start]
+        if word == b")":
+            depth += 1
+        elif word == b"(":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif depth == 0:
+            if word == b";":
+                return None
+            if word == b"create":
+                head = words[start + 1:start + 4]
+                if head[:2] == [b"or", b"replace"]:
+                    head = head[2:]
+                return start if head and head[0] in {b"function", b"procedure"} else None
+    return None
+
+
+def projected_tokens(source, *, depth=32, fold_keywords=True):
+    """Compare tagged routine bodies using PostgreSQL's own token boundaries."""
+    observed = tokens(source, fold_keywords=fold_keywords)
+    if observed is None or depth == 0:
+        return observed
+    significant = [(i, spelling.lower()) for i, (kind, spelling) in enumerate(observed)
+                   if kind not in {"SQL_COMMENT", "C_COMMENT"}]
+    projected = observed.copy()
+    language_names = {b"sql", b"plpgsql"}
+    signature_words = [word for _, word in significant]
+    for offset, (index, _) in enumerate(significant):
+        kind, spelling = observed[index]
+        if kind != "SCONST" or not spelling.startswith(b"$"):
+            continue
+        statement_start = routine_start(signature_words, offset)
+        if statement_start is None:
+            continue
+        before = [value for _, value in significant[max(statement_start, offset - 3):offset]]
+        after = [value for _, value in significant[offset + 1:offset + 3]]
+        if not before or before[-1] != b"as":
+            continue
+        if len(before) == 3 and before[0] == b"language":
+            recognized = before[1] in language_names
+        else:
+            recognized = len(after) == 2 and after[0] == b"language" and after[1] in language_names
+        if not recognized:
+            continue
+        tag_end = spelling.find(b"$", 1)
+        if tag_end < 0:
+            continue
+        tag = spelling[:tag_end + 1]
+        if len(spelling) < 2 * len(tag) or not spelling.endswith(tag):
+            continue
+        body = projected_tokens(spelling[len(tag):-len(tag)], depth=depth - 1, fold_keywords=False)
+        if body is not None:
+            projected[index] = ("routine-body", tag, tuple(body), tag)
+    return projected
 
 
 def parses(source):
@@ -72,7 +133,7 @@ def measure(command, source, original, timeout):
     if output is None:
         return None, {"failure": True}, error
     rerun, second_error = run(command, output, timeout)
-    observed = tokens(output)
+    observed = projected_tokens(output)
     return output, {
         "output parses": parses(output),
         "output scans": observed is not None,
@@ -86,7 +147,7 @@ def measure(command, source, original, timeout):
 def compare_case(case, formatter, reference, timeout):
     group, path = case
     source = path.read_bytes()
-    original = tokens(source)
+    original = projected_tokens(source)
     parsed = parses(source)
     ours = measure(formatter, source, original, timeout)
     theirs = measure(reference, source, original, timeout)
