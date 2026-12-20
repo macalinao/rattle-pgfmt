@@ -50,6 +50,7 @@ fn keyword(bytes: &[u8]) -> bool
         b"with", b"current", b"following", b"preceding", b"row", b"unbounded", b"of", b"range",
         b"add", b"rename", b"enable", b"disable", b"validate", b"attach", b"detach", b"immutable", b"stable", b"volatile", b"strict", b"security", b"parallel", b"cost", b"rows", b"support", b"concurrently", b"include",
         b"trigger", b"before", b"after", b"instead", b"execute", b"each", b"merge", b"matched", b"target", b"source", b"rule", b"also", b"type", b"nothing",
+        b"declare", b"cursor", b"hold", b"schema", b"role", b"sequence", b"connection", b"logged",
     ])
 }
 
@@ -481,6 +482,14 @@ fn query_clause_allowed(state: &LayoutState<'_>, token: &[u8]) -> bool
 }
 
 #[total]
+fn set_boundary(state: &LayoutState<'_>, token: &[u8]) -> bool
+    ensures { result ≡ specs.set_boundary state.now token.now }
+{
+    in_words(token, &[b"union", b"intersect", b"except", b"window"])
+        | (word(token, b"limit") & !((state.statement_style == 20) & word(state.previous, b"connection")))
+}
+
+#[total]
 fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], remove_comments: bool) -> Flags
     ensures { (state.new, result) ≡ specs.prepare (2 ^ usize_bits - 1) remove_comments state.old kind token.now rest.now }
 {
@@ -530,9 +539,9 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     };
     let partition_clause = ddl_partition_clause(state, is_word, token, rest);
     let embedded_head = embedded_statement_head(state, inline, is_word, token, prepared_query, cte_query);
-    let after_set = embedded_head | partition_clause | conflict
-        | (is_word & in_words(token, &[b"union", b"intersect", b"except", b"limit", b"window"]));
-    let logical = is_word & (!inline | (state.join_indent > 0)) & in_words(token, &[b"and", b"or"]) & !word(state.previous, b"create");
+    let after_set = embedded_head | partition_clause | conflict | (is_word & set_boundary(state, token));
+    let logical = is_word & (!inline | (state.join_indent > 0)) & in_words(token, &[b"and", b"or"])
+        & !word(state.previous, b"create") & (state.statement_style != 11);
     let case_end = (state.case_depth > 0) & is_word & word(token, b"end");
     let case_else = (state.case_depth > 0) & is_word & word(token, b"else");
     let (block_end, handler_end) = procedural_ends(state, is_word, token, rest);
@@ -552,6 +561,7 @@ fn command_header(state: &LayoutState<'_>, token: &[u8]) -> bool
         11 => in_words(token, &[b"before", b"after", b"instead", b"when", b"execute"]),
         12 => (state.case_depth == 0) & in_words(token, &[b"using", b"on", b"when"]),
         15 | 16 => word(token, b"do"),
+        21 => in_words(token, &[b"set", b"rename", b"owned", b"restart"]),
         _ => false,
     }
 }
@@ -580,8 +590,29 @@ fn space_before_open(state: &LayoutState<'_>) -> bool
 }
 
 #[total]
-fn command_style(state: &LayoutState<'_>, flags: &Flags, is_word: bool, start: bool, token: &[u8]) -> u8
-    ensures { result ≡ specs.command_style state.now flags.now is_word start token.now }
+fn scoped_statement_start(state: &LayoutState<'_>, is_word: bool, token: &[u8]) -> bool
+    ensures { result ≡ specs.scoped_statement_start state.now is_word token.now }
+{
+    if !is_word || !state.groups.is_empty() {
+        return false;
+    }
+    match state.statement_style {
+        17 => word(state.previous, b"for") & in_words(token, &[b"select", b"with", b"values", b"table"]),
+        19 => in_words(token, &[b"create", b"grant"]),
+        _ => false,
+    }
+}
+
+#[total]
+fn schema_child(state: &LayoutState<'_>, is_word: bool, token: &[u8]) -> bool
+    ensures { result ≡ specs.schema_child state.now is_word token.now }
+{
+    is_word && state.depth > 0 && state.groups.is_empty() && in_words(token, &[b"create", b"grant"])
+}
+
+#[total]
+fn command_style(state: &LayoutState<'_>, flags: &Flags, is_word: bool, start: bool, scope: bool, token: &[u8]) -> u8
+    ensures { result ≡ specs.command_style state.now flags.now is_word start scope token.now }
 {
     if is_word {
         let cte_done = (state.statement_style == 5) & (state.previous == b")");
@@ -603,8 +634,20 @@ fn command_style(state: &LayoutState<'_>, flags: &Flags, is_word: bool, start: b
         if state.insert & flags.after_set & word(token, b"on") {
             return 16;
         }
+        if start & !state.routine_body & word(token, b"declare") {
+            return 17;
+        }
+        if word(state.previous, b"create") & word(token, b"schema") {
+            return 19;
+        }
+        if in_words(state.previous, &[b"create", b"alter"]) & word(token, b"role") {
+            return 20;
+        }
+        if word(state.previous, b"alter") & word(token, b"sequence") {
+            return 21;
+        }
     }
-    state.statement_style
+    if scope { 0 } else { state.statement_style }
 }
 
 #[total]
@@ -623,8 +666,9 @@ fn update_statement_style(state: &LayoutState<'_>, flags: &Flags, kind: u8, toke
     if token == b";" {
         return 0;
     }
+    let scope = scoped_statement_start(state, is_word, token);
     let start = state.previous.is_empty() | (state.previous == b";") | comment(state.prior_kind)
-        | (state.prior_kind == lex::META);
+        | (state.prior_kind == lex::META) | scope | schema_child(state, is_word, token);
     if is_word & word(token, b"with") & (start | prepared_query) {
         return 5;
     }
@@ -655,7 +699,7 @@ fn update_statement_style(state: &LayoutState<'_>, flags: &Flags, kind: u8, toke
     if (state.statement_style == 1) & header_break(state, flags, token) {
         return 2;
     }
-    command_style(state, flags, is_word, start, token)
+    command_style(state, flags, is_word, start, scope, token)
 }
 
 #[total]
@@ -689,6 +733,47 @@ fn branch_arm(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
 }
 
 #[total]
+fn spacing_indent(
+    state: &LayoutState<'_>, flags: &Flags, header: bool, comma_break: bool,
+    merge_action: bool, new_scope: bool, child: bool,
+) -> usize
+    ensures {
+        result ≡ specs.spacing_indent (2 ^ usize_bits - 1)
+            state.now flags.now header comma_break merge_action new_scope child
+    }
+{
+    let conflict_body = (state.statement_style == 16) & state.clause & !flags.clause_head;
+    if new_scope {
+        state.depth.saturating_add(1)
+    } else if merge_action | ((state.statement_style == 12) & flags.logical) | conflict_body {
+        state.depth.saturating_add(2)
+    } else if header | (flags.values & !flags.values_rows) | ((state.statement_style == 10) & comma_break) {
+        state.depth.saturating_add(1)
+    } else if child | flags.clause_head | flags.after_set | flags.delete_where | flags.closing_block {
+        state.depth
+    } else {
+        state.depth.saturating_add(if state.clause { 1 } else { 0 })
+    }
+}
+
+#[total]
+fn tight_spacing(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
+    ensures { result ≡ specs.tight_spacing state.now flags.now token.now }
+{
+    (token == b";") | (token == b",") | flags.close_group | (token == b"]")
+        | (token == b".") | (state.previous == b".") | (token == b"::") | (state.previous == b"::")
+        | (token == b"[") | (state.previous == b"[") | (state.previous == b"(")
+        | (flags.open_group & !space_before_open(state) & !state.table & !state.insert_target
+            & (state.prior_kind != lex::OP) & (state.previous != b",")
+            & !in_words(state.previous, &[
+                b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not",
+                b"conflict", b"join", b"over", b"when", b"key", b"with", b"inherits", b"to",
+                b"range", b"list", b"hash", b"lateral", b"return", b"and", b"or", b"array", b"copy",
+                b"using", b"unique", b"include", b"only", b"materialized",
+            ]))
+}
+
+#[total]
 fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kind: u8, token: &[u8], options: &Options) -> usize
     ensures {
         out.new ≡ out.old ++ (specs.spacing (2 ^ usize_bits - 1) options.now.spaces options.now.width
@@ -703,16 +788,9 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
     let header = header_break(state, flags, token);
     let merge_action = (state.statement_style == 12) & (state.case_depth == 0) & flags.is_word
         & word(state.previous, b"then") & in_words(token, &[b"insert", b"update", b"delete", b"do"]);
-    let conflict_body = (state.statement_style == 16) & state.clause & !flags.clause_head;
-    let indent = if merge_action | ((state.statement_style == 12) & flags.logical) | conflict_body {
-        state.depth.saturating_add(2)
-    } else if header | (flags.values & !flags.values_rows) | ((state.statement_style == 10) & comma_break) {
-        state.depth.saturating_add(1)
-    } else if flags.clause_head | flags.after_set | flags.delete_where | flags.closing_block {
-        state.depth
-    } else {
-        state.depth.saturating_add(if state.clause { 1 } else { 0 })
-    };
+    let new_scope = scoped_statement_start(state, flags.is_word, token);
+    let child = schema_child(state, flags.is_word, token);
+    let indent = spacing_indent(state, flags, header, comma_break, merge_action, new_scope, child);
     let case_when = (state.case_depth > 0) & flags.is_word & word(token, b"when") & !word(state.previous, b"case");
     let case_indent = state.case_depth.saturating_sub(if flags.case_end | flags.case_else | case_when { 1 } else { 0 });
     let same_line_comment = comment(kind) & !line_break(state.gap) & (state.prior_kind != lex::LINE_COMMENT);
@@ -729,7 +807,7 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
     let body_boundary = state.routine_body & (token != b";")
         & (flags.block_end | branch_head | arms
             | in_words(state.previous, &[b"begin", b"declare", b"then", b"else", b"loop", b"exception"]));
-    let break_line = body_boundary | header | merge_action | flags.closing_block
+    let break_line = body_boundary | new_scope | child | header | merge_action | flags.closing_block
         | (flags.clause_head & !conflict_assignments(state, token)) | flags.values | flags.delete_where
         | flags.after_set | (flags.join & !state.join_prefix) | flags.logical | flags.case_end
         | flags.case_else | case_when | comma_break | open_block | flags.terminator
@@ -737,17 +815,7 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
         | ((state.case_depth > 0) & in_words(state.previous, &[b"then", b"else"]))
         | (state.prior_kind == lex::LINE_COMMENT)
         | ((comment(kind) | comment(state.prior_kind)) & line_break(state.gap));
-    let tight = (token == b";") | (token == b",") | flags.close_group | (token == b"]")
-        | (token == b".") | (state.previous == b".") | (token == b"::") | (state.previous == b"::")
-        | (token == b"[") | (state.previous == b"[") | (state.previous == b"(")
-        | (flags.open_group & !space_before_open(state) & !state.table & !state.insert_target
-            & (state.prior_kind != lex::OP) & (state.previous != b",")
-            & !in_words(state.previous, &[
-                b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not",
-                b"conflict", b"join", b"over", b"when", b"key", b"with", b"inherits", b"to",
-                b"range", b"list", b"hash", b"lateral", b"return", b"and", b"or", b"array", b"copy",
-                b"using", b"unique", b"include", b"only", b"materialized",
-            ]));
+    let tight = tight_spacing(state, flags, token);
     let wrap = (options.width > 0) & !tight
         & (column.saturating_add(token.len()).saturating_add(1) > options.width);
     if !state.previous.is_empty() {
@@ -796,7 +864,8 @@ fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8], rest: &
             state.join_indent = 0;
             return;
         }
-        let (next_kind, next, after_next) = significant(rest, remove_comments);
+        // Leading comments belong to the group but do not determine its layout.
+        let (next_kind, next, after_next) = significant(rest, true);
         let as_group = word(state.previous, b"as");
         let ddl_group = ddl_layout_group(state, after_next, remove_comments, as_group);
         let with_query = next_kind == lex::WORD && word(next, b"with");
@@ -875,10 +944,24 @@ fn declaration_state(state: &LayoutState<'_>, is_word: bool, token: &[u8]) -> bo
 }
 
 #[total]
+fn statement_depth(state: &LayoutState<'_>, is_word: bool, token: &[u8]) -> usize
+    ensures { result ≡ specs.statement_depth (2 ^ usize_bits - 1) state.now is_word token.now }
+{
+    if token == b";" && state.groups.is_empty() {
+        0
+    } else if scoped_statement_start(state, is_word, token) {
+        state.depth.saturating_add(1)
+    } else {
+        state.depth
+    }
+}
+
+#[total]
 fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'a [u8])
-    ensures { state.new ≡ specs.end_token state.old flags.now kind token.now }
+    ensures { state.new ≡ specs.end_token (2 ^ usize_bits - 1) state.old flags.now kind token.now }
 {
     let declaring = declaration_state(state, flags.is_word, token);
+    let depth = statement_depth(state, flags.is_word, token);
     if token == b";" && state.groups.is_empty() {
         state.clause = false;
         state.list = false;
@@ -911,6 +994,7 @@ fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'
     }
     state.statement_style = update_statement_style(state, flags, kind, token);
     state.declaring = declaring;
+    state.depth = depth;
     state.previous = token;
     state.prior_kind = kind;
     state.gap = b"";

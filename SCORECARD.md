@@ -25,13 +25,13 @@ in legacy-encoded fixtures. The strict parser requires UTF-8.
 | Rattle output accepted by the strict parser | 208 | 323 |
 | pg_format output accepted by the strict parser | 200 | 323 |
 | Rattle byte-identical second pass | 369 | 323 |
-| pg_format byte-identical second pass | 317 | 323 |
-| Rattle stable, pg_format changes on successful rerun | 43 | 0 |
+| pg_format byte-identical second pass | 316 | 323 |
+| Rattle stable, pg_format changes on successful rerun | 42 | 0 |
 | Rattle output unchanged from input | 2 | 0 |
-| Outputs byte-identical to each other | 16 | 72 |
-| Outputs differ | 344 | 251 |
+| Outputs byte-identical to each other | 15 | 73 |
+| Outputs differ | 343 | 250 |
 | Rattle invocation failures | 0 | 0 |
-| pg_format invocation failures | 9 | 0 |
+| pg_format invocation failures | 11 | 0 |
 
 All 531 strictly parseable inputs remained parseable. The previous layout
 had 137 actual guard fallbacks on the 361 scanner-accepted fixtures
@@ -87,6 +87,13 @@ On the DDL and command-clause revision, those measures were 2.293 ms,
 20.946 ms, 2.604 MiB/s and 0.512 s. The paired baseline measured 1.995 ms,
 18.516 ms, 2.897 MiB/s and 0.420 s. The largest same-host slowdown among
 these measures was 1.22× on the 1 MiB input.
+
+On the cursor and schema revision, a rerun measured 3.350 ms median,
+23.992 ms p95, 2.054 MiB/s and 0.643 s median on the 1 MiB input. The
+alternating baseline measured 3.121 ms, 21.617 ms, 2.252 MiB/s and 0.474 s.
+The 1 MiB slowdown was 1.36× in that run and 1.39× in the first paired run.
+The absolute large-file latency exceeded twice the historical 0.296 s in
+both runs. Concurrent host workloads also raised the paired baseline.
 
 A cold checked Bazel build with Bazel and external repositories already
 provisioned took 391.4 seconds and ran 59 actions. The following warm
@@ -626,6 +633,110 @@ queries, foreign key references, and some rule actions.
 +    BEFORE UPDATE ON items FOR EACH ROW
 +    WHEN (new.qty <> old.qty)
 +    EXECUTE FUNCTION audit_qty();
+```
+
+## Comment-led queries, cursors and schema commands
+
+Leading comments now stay with their parenthesized query without hiding its
+first SQL clause from layout detection. The queries behind DECLARE CURSOR
+FOR and the child commands inside CREATE SCHEMA get their own indentation.
+ALTER SEQUENCE actions get separate lines, and CONNECTION LIMIT stays on
+one line.
+
+The checked Bazel build and corpus rerun again reported zero guard
+fallbacks on the 361 public and 323 migration inputs accepted by
+PostgreSQL's scanner. The two scanner-rejected inputs remain the only
+guard fallbacks. All 692 native token, round-trip, and second-pass checks
+succeeded. The two additional reference failures occurred during this
+corpus run.
+
+The reviewer re-rated structurally changed pairs and carried forward the
+scores where outputs stayed identical apart from keyword case. The fresh
+sample scored **32 of 40** (21 Rattle preferences, 11 ties, seven pg_format
+preferences, one reference timeout). Six old samples improved and one
+held its previous score.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 821400 | 29 | 12 | 20 | 7 | 1 | 32 |
+| 20261221 | 821401 | 28 | 15 | 13 | 11 | 1 | 28 |
+| 20261222 | 821402 | 28 | 13 | 16 | 10 | 1 | 29 |
+| 20261223 | 821403 | 33 | 17 | 17 | 5 | 1 | 34 |
+| 20261224 | 821404 | 32 | 20 | 14 | 6 | 0 | 34 |
+| 20261225 | 821405 | 28 | 13 | 18 | 9 | 0 | 31 |
+| 20261226 | 821406 | 29 | 16 | 15 | 8 | 1 | 31 |
+| 20261227 | 821407 | — | 21 | 11 | 7 | 1 | 32 |
+
+Use the trial command above with these seeds to produce the complete
+pairwise outputs and diffs.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `errors.sql` | tie | Comparable layouts for command errors and table columns |
+| 2 | `copyselect.sql` | Rattle | COPY destination and psql script boundaries are distinct |
+| 3 | `ex37.sql` | pg_format | Policy actions and clauses are visibly scoped |
+| 4 | `spgist.sql` | tie | Both group index options, using different levels of compactness |
+| 5 | `enum.sql` | pg_format | Separates enum members and ALTER TYPE actions |
+| 6 | `lseg.sql` | Rattle | Keeps error annotations with the geometry literals |
+| 7 | `password.sql` | Rattle | Keeps each configuration example and its inline annotation together |
+| 8 | `timetz.sql` | Rattle | Keeps time expressions compact and comments inline |
+| 9 | `name.sql` | tie | One indents the DO body and the other keeps inline annotations |
+| 10 | `create_table_like.sql` | Rattle | Keeps the parent list and LATERAL relation coherent |
+| 11 | `ex77.sql` | pg_format | Groups policy clauses and function result columns |
+| 12 | `memoize.sql` | tie | Both distinguish queries from EXPLAIN commands |
+| 13 | `ex74.sql` | Rattle | Sets the end of the CTE apart from INSERT |
+| 14 | `prepared_xacts.sql` | Rattle | Keeps psql directives and locking statements distinct |
+| 15 | `tid.sql` | Rattle | Compact calls retain their inline error annotations |
+| 16 | `macaddr8.sql` | Rattle | Keeps the test annotations next to network expressions |
+| 17 | `ex55.sql` | Rattle | Groups SELECT INTO clearly inside the routine |
+| 18 | `ex19.sql` | pg_format | More consistent procedural branch indentation |
+| 19 | `subselect.sql` | tie | Both make the main query easy to find |
+| 20 | `drop_if_exists.sql` | Rattle | Keeps short administrative options grouped with the command |
+| 21 | `numeric_big.sql` | pg_format | Keeps signed VALUES arguments and DELETE FROM together |
+| 22 | `ex78.sql` | tie | Comparable nested CASE scope |
+| 23 | `interval.sql` | Rattle | Keeps temporal calls concise |
+| 24 | `transactions.sql` | Rattle | Keeps psql transaction statements and their comments coherent |
+| 25 | `reloptions.sql` | tie | Storage options are readable with different closing-parenthesis placement |
+| 26 | `with.sql` | Rattle | CTE alias lists stay compact |
+| 27 | `xid.sql` | Rattle | Short nested calls and psql variables stay compact |
+| 28 | `identity.sql` | tie | Both make the sequence actions clear |
+| 29 | `copydml.sql` | pg_format | Breaks up embedded COPY commands more clearly |
+| 30 | `ex107.sql` | Rattle | Keeps the trailing annotation with its query |
+| 31 | `ex119.sql` | Rattle | psql variables and statement boundaries remain readable |
+| 32 | `create_type.sql` | Rattle | Preserves psql directives and aligns routine attributes |
+| 33 | `ex106.sql` | Rattle | Scalar subqueries stay distinct from adjacent list items |
+| 34 | `select.sql` | tie | Both structure the partition and EXPLAIN statements clearly |
+| 35 | `ex126.sql` | Rattle | Separates default inserts and the CTE query |
+| 36 | `bitmapops.sql` | tie | Storage options use different line breaks with equivalent scope |
+| 37 | `misc.sql` | unavailable | The reference invocation failed |
+| 38 | `opr_sanity.sql` | pg_format | Keeps IS DISTINCT FROM together in an ordinary predicate |
+| 39 | `ex28.sql` | Rattle | Routine attributes and the WHERE condition have visible boundaries |
+| 40 | `truncate.sql` | tie | The relative clarity of list grouping and references varies between statements |
+
+The remaining fresh losses concentrate around policy clauses, enum and
+ALTER TYPE layout, procedural branch nesting, signed VALUES arguments,
+COPY with embedded DML, and IS DISTINCT FROM. pg_format timed out on
+`misc.sql`.
+
+```diff
+ FROM (-- Start from the users
+-    SELECT id FROM users) u
++    SELECT
++        id
++    FROM
++        users) u
+     LEFT JOIN LATERAL (-- Look up the latest event
+-    SELECT at FROM events WHERE events.user_id = u.id ORDER BY at
+-LIMIT 1) event ON TRUE;
++        SELECT
++            at
++        FROM
++            events
++        WHERE
++            events.user_id = u.id
++        ORDER BY
++            at
++        LIMIT 1) event ON TRUE;
 ```
 
 ## Representative diffs
