@@ -117,7 +117,7 @@ prepare cap remove original kind token rest =
     let is_word = eqb kind 1 in
     let previous = s.previous in
     let statement_start = empty previous || bytes_equal previous (bytes ";") in
-    let begin = statement_start && empty s.groups && is_word in
+    let begin = (statement_start || eqb s.statement_style 5) && empty s.groups && is_word in
     let insert = cond begin (same_word token (bytes "insert")) s.insert in
     let update = cond begin (same_word token (bytes "update")) s.update in
     let delete = cond begin (same_word token (bytes "delete")) s.delete in
@@ -137,13 +137,15 @@ prepare cap remove original kind token rest =
       ((by && any_word previous [ bytes "group", bytes "order" ]) ||
         (is_word && any_word token [ bytes "distinct", bytes "all" ] && same_word previous (bytes "select")) ||
         (is_word && same_word token (bytes "on") && same_word previous (bytes "distinct"))) in
+    let conflict = cond (is_word && insert && empty s.groups && same_word token (bytes "on"))
+      (same_word (first_token cap true (length rest) rest).1 (bytes "conflict")) false in
     (record s { insert = insert; update = update; delete = delete; insert_target = insert_target },
       record {
         open_group = open_group; close_group = close_group; inline = inline; closing_block = popped.1;
         is_word = is_word; values = values; values_rows = values_rows; delete_where = delete_where;
         clause_head = clause_head; clause_suffix = clause_suffix;
         join = is_word && not inline && any_word token [ bytes "join", bytes "left", bytes "right", bytes "inner", bytes "outer", bytes "full", bytes "cross", bytes "natural" ];
-        after_set = is_word && any_word token [ bytes "union", bytes "intersect", bytes "except", bytes "limit", bytes "window" ];
+        after_set = conflict || (is_word && any_word token [ bytes "union", bytes "intersect", bytes "except", bytes "limit", bytes "window" ]);
         logical = is_word && not inline && any_word token [ bytes "and", bytes "or" ] &&
           not (same_word previous (bytes "create"));
         case_end = ltb 0 s.case_depth && is_word && same_word token (bytes "end");
@@ -212,7 +214,7 @@ spacing cap spaces width s f kind token =
       (f.open_group && not (space_before_open s) && not s.table && not s.insert_target &&
         not (eqb s.prior_kind 6) && not (bytes_equal previous (bytes ",")) &&
         not (any_word previous [ bytes "as", bytes "in", bytes "values", bytes "check", bytes "exists",
-          bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over" ])) in
+          bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over", bytes "when", bytes "key", bytes "with", bytes "inherits", bytes "to" ])) in
     let wrap = ltb 0 width && not tight && ltb width (add_sat cap (add_sat cap s.column (length token)) 1) in
     let count = spaces_for cap (add_sat cap indent case_indent) spaces in
     cond (empty previous) ([], s.column)
@@ -233,7 +235,7 @@ keywords = [
     bytes "over", bytes "partition", bytes "primary", bytes "procedure", bytes "recursive", bytes "references", bytes "replace", bytes "returning",
     bytes "returns", bytes "revoke", bytes "right", bytes "rollback", bytes "select", bytes "set", bytes "table", bytes "then",
     bytes "to", bytes "true", bytes "truncate", bytes "union", bytes "unique", bytes "update", bytes "using", bytes "values", bytes "view",
-    bytes "when", bytes "where", bytes "window", bytes "with",
+    bytes "when", bytes "where", bytes "window", bytes "with", bytes "current", bytes "following", bytes "preceding", bytes "row", bytes "unbounded",
     bytes "add", bytes "rename", bytes "enable", bytes "disable", bytes "validate", bytes "attach", bytes "detach", bytes "immutable", bytes "stable", bytes "volatile", bytes "strict", bytes "security", bytes "parallel", bytes "cost", bytes "rows", bytes "support", bytes "concurrently", bytes "include"
 ]
 
@@ -257,8 +259,8 @@ follow_clauses cap s f token =
     let case_depth = cond (f.is_word && same_word token (bytes "case")) (add_sat cap s.case_depth 1)
       (cond f.case_end (s.case_depth - 1) s.case_depth) in
     record s {
-        clause = f.clause_head || s.clause;
-        list = cond f.clause_head (not (any_word token [ bytes "where", bytes "having" ])) s.list;
+        clause = f.clause_head || s.clause || f.delete_where;
+        list = cond f.delete_where false (cond f.clause_head (not (any_word token [ bytes "where", bytes "having" ])) s.list);
         table = create_table || s.table;
         case_depth = case_depth;
     }

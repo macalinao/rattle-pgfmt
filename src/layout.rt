@@ -46,7 +46,7 @@ fn keyword(bytes: &[u8]) -> bool
         b"references", b"replace", b"returning", b"returns", b"revoke", b"right",
         b"rollback", b"select", b"set", b"table", b"then", b"to", b"true", b"truncate", b"union",
         b"unique", b"update", b"using", b"values", b"view", b"when", b"where", b"window",
-        b"with",
+        b"with", b"current", b"following", b"preceding", b"row", b"unbounded",
         b"add", b"rename", b"enable", b"disable", b"validate", b"attach", b"detach", b"immutable", b"stable", b"volatile", b"strict", b"security", b"parallel", b"cost", b"rows", b"support", b"concurrently", b"include",
     ])
 }
@@ -375,7 +375,7 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     let inline = inline_group(state);
     let closing_block = close_group(state, close);
     let statement_start = state.previous.is_empty() | (state.previous == b";");
-    if statement_start && state.groups.is_empty() && is_word {
+    if (statement_start | (state.statement_style == 5)) && state.groups.is_empty() && is_word {
         state.insert = word(token, b"insert");
         state.update = word(token, b"update");
         state.delete = word(token, b"delete");
@@ -401,7 +401,13 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     let join = is_word & !inline & in_words(token, &[
         b"join", b"left", b"right", b"inner", b"outer", b"full", b"cross", b"natural",
     ]);
-    let after_set = is_word & in_words(token, &[b"union", b"intersect", b"except", b"limit", b"window"]);
+    let conflict = if is_word && state.insert && state.groups.is_empty() && word(token, b"on") {
+        let (_, next, _) = significant(rest, true);
+        word(next, b"conflict")
+    } else {
+        false
+    };
+    let after_set = conflict | (is_word & in_words(token, &[b"union", b"intersect", b"except", b"limit", b"window"]));
     let logical = is_word & !inline & in_words(token, &[b"and", b"or"]) & !word(state.previous, b"create");
     let case_end = (state.case_depth > 0) & is_word & word(token, b"end");
     let case_else = (state.case_depth > 0) & is_word & word(token, b"else");
@@ -528,7 +534,7 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
         | (token == b"[") | (state.previous == b"[") | (state.previous == b"(")
         | (flags.open_group & !space_before_open(state) & !state.table & !state.insert_target
             & (state.prior_kind != lex::OP) & (state.previous != b",")
-            & !in_words(state.previous, &[b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not", b"conflict", b"join", b"over"]));
+            & !in_words(state.previous, &[b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not", b"conflict", b"join", b"over", b"when", b"key", b"with", b"inherits", b"to"]));
     let wrap = (options.width > 0) & !tight
         & (column.saturating_add(token.len()).saturating_add(1) > options.width);
     if !state.previous.is_empty() {
@@ -572,6 +578,10 @@ fn follow_clauses(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8])
     if flags.clause_head {
         state.clause = true;
         state.list = !in_words(token, &[b"where", b"having"]);
+    }
+    if flags.delete_where {
+        state.clause = true;
+        state.list = false;
     }
     if flags.is_word && word(token, b"table") && in_words(state.previous, &[b"create", b"temporary", b"unlogged"]) {
         state.table = true;
