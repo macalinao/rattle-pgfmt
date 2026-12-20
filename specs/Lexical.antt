@@ -1,0 +1,150 @@
+-- Byte classes used by the PostgreSQL scanner. Index lookups beyond the end
+-- use zero, which is outside these classes.
+from Prim.Native.Nat use ℕ, min, suc, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb
+from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_or, get_or-drop, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub byte_at : List ℕ → ℕ → ℕ
+byte_at xs i = get_or xs i 0
+
+abbrev in_range : ℕ → ℕ → ℕ → Bool
+in_range c lo hi = leb lo c && leb c hi
+
+abbrev pub whitespace : ℕ → Bool
+whitespace c = eqb c 32 || eqb c 9 || eqb c 10 || eqb c 13 || eqb c 12 || eqb c 11
+
+abbrev pub letter : ℕ → Bool
+letter c = in_range c 97 122 || in_range c 65 90 || eqb c 95 || leb 128 c
+
+abbrev pub digit : ℕ → Bool
+digit c = in_range c 48 57
+
+abbrev pub word_continuation : ℕ → Bool
+word_continuation c = letter c || digit c || eqb c 36
+
+abbrev pub op_keeps_sign : ℕ → Bool
+op_keeps_sign c =
+    eqb c 126 || eqb c 33 || eqb c 64 || eqb c 35 || eqb c 37
+    || eqb c 94 || eqb c 38 || eqb c 124 || eqb c 96 || eqb c 63
+
+abbrev pub operator : ℕ → Bool
+operator c =
+    eqb c 43 || eqb c 45 || eqb c 42 || eqb c 47 || eqb c 60 || eqb c 62
+    || eqb c 61 || op_keeps_sign c
+
+abbrev pub prefix_matches : ℕ → ℕ → Bool
+prefix_matches mode c =
+    cond (eqb mode 0) (not (eqb c 10 || eqb c 13))
+    (cond (eqb mode 1) (whitespace c)
+    (cond (eqb mode 3) (word_continuation c)
+    (cond (eqb mode 4) (letter c || digit c)
+    (eqb c 95 ||
+      cond (eqb mode 2) (in_range c 48 49)
+      (cond (eqb mode 8) (in_range c 48 55)
+      (cond (eqb mode 16) (digit c || in_range c 97 102 || in_range c 65 70)
+       (digit c)))))))
+
+abbrev pub prefix_length : ℕ → List ℕ → ℕ
+prefix_length _ [] = 0
+prefix_length mode (c ∷ cs) =
+    cond (prefix_matches mode c) (suc (prefix_length mode cs)) 0
+
+abbrev pub prefix_end : ℕ → ℕ → List ℕ → ℕ
+prefix_end mode index bytes = index + prefix_length mode (drop index bytes)
+
+pub prefix-end-empty :
+    (mode index : ℕ) (bytes : List ℕ) → length bytes ≤ index
+    → prefix_end mode index bytes ≡ index
+prefix-end-empty mode index bytes over =
+    let empty = drop_of_length-le bytes {i = index} over in
+    grind only (empty)
+
+pub prefix-end-stop :
+    (mode index : ℕ) (bytes : List ℕ) → index < length bytes
+    → prefix_matches mode (byte_at bytes index) ≡ false
+    → prefix_end mode index bytes ≡ index
+prefix-end-stop mode index bytes fits stops =
+    let front = drop-eq-get_or-cons bytes index 0 fits in
+    grind only (front, stops)
+
+pub prefix-end-step :
+    (mode index : ℕ) (bytes : List ℕ) → index < length bytes
+    → prefix_matches mode (byte_at bytes index) ≡ true
+    → prefix_end mode index bytes ≡ prefix_end mode (index + 1) bytes
+prefix-end-step mode index bytes fits passes =
+    let front = drop-eq-get_or-cons bytes index 0 fits in
+    let next : index + 1 ≡ suc index = omega in
+    grind only (front, next, passes)
+
+-- A quoted span skips bytes protected by a backslash or doubled delimiter.
+abbrev quote_suffix : ℕ → Bool → Bool → ℕ → List ℕ → ℕ
+quote_suffix _ _ _ i [] = i
+quote_suffix delimiter escape skip i (c ∷ cs) =
+    cond skip (quote_suffix delimiter escape false (i + 1) cs)
+    (cond (eqb c delimiter)
+        (cond (eqb (byte_at cs 0) delimiter)
+            (quote_suffix delimiter escape true (i + 1) cs) (i + 1))
+        (quote_suffix delimiter escape (escape && eqb c 92) (i + 1) cs))
+
+abbrev pub quote_end : ℕ → Bool → Bool → ℕ → List ℕ → ℕ
+quote_end delimiter escape skip i bytes =
+    quote_suffix delimiter escape skip i (drop i bytes)
+
+pub quote-end-empty :
+    (delimiter : ℕ) (escape skip : Bool) (i : ℕ) (bytes : List ℕ)
+    → length bytes ≤ i → quote_end delimiter escape skip i bytes ≡ i
+quote-end-empty delimiter escape skip i bytes over =
+    rw (drop_of_length-le bytes {i = i} over) refl
+
+pub quote-end-step :
+    (delimiter : ℕ) (escape skip : Bool) (i : ℕ) (bytes : List ℕ)
+    → i < length bytes
+    → quote_end delimiter escape skip i bytes ≡
+      cond skip (quote_end delimiter escape false (i + 1) bytes)
+      (cond (eqb (byte_at bytes i) delimiter)
+        (cond (eqb (byte_at bytes (i + 1)) delimiter)
+          (quote_end delimiter escape true (i + 1) bytes) (i + 1))
+        (quote_end delimiter escape (escape && eqb (byte_at bytes i) 92) (i + 1) bytes))
+quote-end-step delimiter escape skip i bytes fits =
+    let one : i + 1 ≡ suc i = omega in
+    let first = drop-eq-get_or-cons bytes i 0 fits in
+    let next : byte_at (drop (suc i) bytes) 0 ≡ byte_at bytes (suc i) =
+      get_or-drop (suc i) bytes 0 0 ∙ ap (λ n. byte_at bytes n) (omega) in
+    rw (first, one, next) refl
+
+abbrev scan : List ℕ → ℕ → ℕ → ℕ
+scan bytes i mode = prefix_end mode (min i (length bytes)) bytes
+
+abbrev pub dollar_tag : List ℕ → ℕ → ℕ
+dollar_tag bytes cap =
+    let first = byte_at bytes 1 in
+    let end = scan bytes 2 4 in
+    cond (eqb first 36) 2
+      (cond (letter first && eqb (byte_at bytes end) 36) (min (end + 1) cap) 0)
+
+abbrev exponent_end : List ℕ → ℕ → ℕ → ℕ
+exponent_end bytes cap end =
+    let e = byte_at bytes end in
+    let after_e = min (end + 1) cap in
+    let sign = byte_at bytes after_e in
+    let first = cond (eqb sign 43 || eqb sign 45) (min (after_e + 1) cap) after_e in
+    cond ((eqb e 101 || eqb e 69) && digit (byte_at bytes first)) (scan bytes first 10) end
+
+abbrev decimal_end : List ℕ → ℕ → ℕ
+decimal_end bytes cap =
+    let whole = scan bytes 0 10 in
+    let after_dot = min (whole + 1) cap in
+    let has_dot = eqb (byte_at bytes whole) 46 && not (eqb (byte_at bytes after_dot) 46) in
+    exponent_end bytes cap (cond has_dot (scan bytes after_dot 10) whole)
+
+abbrev pub number_end : List ℕ → ℕ → ℕ
+number_end bytes cap =
+    let radix = byte_at bytes 1 in
+    cond (eqb (byte_at bytes 0) 48)
+      (cond (eqb radix 120 || eqb radix 88) (scan bytes 2 16)
+      (cond (eqb radix 111 || eqb radix 79) (scan bytes 2 8)
+      (cond (eqb radix 98 || eqb radix 66) (scan bytes 2 2) (decimal_end bytes cap))))
+      (decimal_end bytes cap)

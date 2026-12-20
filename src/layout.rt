@@ -99,22 +99,38 @@ fn significant(mut source: &[u8], remove_comments: bool) -> (u8, &[u8], &[u8])
     (lex::SPACE, b"", b"")
 }
 
+#[total]
+fn normalize_byte(fold: bool, byte: u8) -> u8
+    ensures { result ≡ specs.normalize_byte fold byte }
+{
+    if fold { byte.to_ascii_lowercase() } else { byte }
+}
+
+#[total]
+fn write_token(out: &mut Vec<u8>, kind: u8, fold: bool, token: &[u8])
+    ensures { out.new ≡ out.old ++ specs.token_frame kind fold token.now }
+{
+    out.push(kind);
+    for &byte in token {
+        out.push(1);
+        out.push(normalize_byte(fold, byte));
+    }
+    out.push(0);
+}
+
 /// A diagnostic stream with exact boundaries, kinds and raw token bytes.
 #[total]
-pub fn signature(mut source: &[u8], remove_comments: bool, case: u8) -> Vec<u8> {
+pub fn signature(mut source: &[u8], remove_comments: bool, case: u8) -> Vec<u8>
+    ensures { specs.Encoded result }
+{
     let mut result = Vec::new();
     while !source.is_empty() {
         let (kind, token, rest) = significant(source, remove_comments);
         if kind == lex::SPACE {
             break;
         }
-        result.push(kind);
         let fold = case != 0 && kind == lex::WORD && keyword(token);
-        for &byte in token {
-            result.push(1);
-            result.push(if fold { byte.to_ascii_lowercase() } else { byte });
-        }
-        result.push(0);
+        write_token(&mut result, kind, fold, token);
         source = rest;
     }
     result

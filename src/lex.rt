@@ -12,7 +12,9 @@ pub const IDENT: u8 = 9;
 pub const DOLLAR: u8 = 10;
 
 #[total]
-pub fn at(bytes: &[u8], i: usize) -> u8 {
+pub fn at(bytes: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.byte_at bytes.now i }
+{
     match bytes.get(i) {
         Some(value) => *value,
         None => 0,
@@ -20,33 +22,45 @@ pub fn at(bytes: &[u8], i: usize) -> u8 {
 }
 
 #[total]
-pub fn space(c: u8) -> bool {
+pub fn space(c: u8) -> bool
+    ensures { result ≡ specs.whitespace c }
+{
     matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 12 | 11)
 }
 
 #[total]
-fn letter(c: u8) -> bool {
+fn letter(c: u8) -> bool
+    ensures { result ≡ specs.letter c }
+{
     matches!(c, b'a'..=b'z' | b'A'..=b'Z' | b'_') || c >= 128
 }
 
 #[total]
-fn digit(c: u8) -> bool {
+fn digit(c: u8) -> bool
+    ensures { result ≡ specs.digit c }
+{
     matches!(c, b'0'..=b'9')
 }
 
 #[total]
-fn word_continuation(c: u8) -> bool {
+fn word_continuation(c: u8) -> bool
+    ensures { result ≡ specs.word_continuation c }
+{
     letter(c) || digit(c) || c == b'$'
 }
 
 #[total]
-fn operator(c: u8) -> bool {
+fn operator(c: u8) -> bool
+    ensures { result ≡ specs.operator c }
+{
     matches!(c, b'+' | b'-' | b'*' | b'/' | b'<' | b'>' | b'=' | b'~' | b'!'
         | b'@' | b'#' | b'%' | b'^' | b'&' | b'|' | b'`' | b'?')
 }
 
 #[total]
-fn op_keeps_sign(c: u8) -> bool {
+fn op_keeps_sign(c: u8) -> bool
+    ensures { result ≡ specs.op_keeps_sign c }
+{
     matches!(c, b'~' | b'!' | b'@' | b'#' | b'%' | b'^' | b'&' | b'|' | b'`' | b'?')
 }
 
@@ -55,34 +69,65 @@ fn pair(bytes: &[u8], i: usize, first: u8, second: u8) -> bool {
     at(bytes, i) == first && at(bytes, i.saturating_add(1)) == second
 }
 
+const SCAN_LINE: u8 = 0;
+const SCAN_SPACE: u8 = 1;
+const SCAN_WORD: u8 = 3;
+const SCAN_TAG: u8 = 4;
+
 #[total]
-fn line(bytes: &[u8]) -> usize {
-    for i in 0..bytes.len() {
-        if matches!(at(bytes, i), b'\r' | b'\n') {
-            return i;
-        }
+fn prefix_matches(mode: u8, c: u8) -> bool
+    ensures { result ≡ specs.prefix_matches mode c }
+{
+    match mode {
+        SCAN_LINE => !matches!(c, b'\r' | b'\n'),
+        SCAN_SPACE => space(c),
+        SCAN_WORD => word_continuation(c),
+        SCAN_TAG => letter(c) || digit(c),
+        _ => c == b'_' || match mode {
+            2 => matches!(c, b'0'..=b'1'),
+            8 => matches!(c, b'0'..=b'7'),
+            16 => digit(c) || matches!(c, b'a'..=b'f' | b'A'..=b'F'),
+            _ => digit(c),
+        },
     }
-    bytes.len()
 }
 
 #[total]
-fn quoted(bytes: &[u8], start: usize, delimiter: u8, escape: bool) -> usize {
+fn prefix(bytes: &[u8], start: usize, mode: u8) -> usize
+    ensures { result ≡ specs.prefix_end mode (min start (length bytes.now)) bytes.now }
+{
+    let mut index = start.min(bytes.len());
+    while index < bytes.len() {
+        if !prefix_matches(mode, at(bytes, index)) {
+            return index;
+        }
+        index += 1;
+    }
+    index
+}
+
+#[total]
+fn quoted(bytes: &[u8], start: usize, delimiter: u8, escape: bool) -> usize
+    ensures { result ≡ specs.quote_end delimiter escape false (min start (length bytes.now)) bytes.now }
+{
     let mut skip = false;
-    for i in start..bytes.len() {
+    let mut index = start.min(bytes.len());
+    while index < bytes.len() {
+        let c = at(bytes, index);
+        let next = index + 1;
         if skip {
             skip = false;
-        } else if at(bytes, i) == delimiter {
-            let next = i.saturating_add(1);
-            if at(bytes, next) == delimiter {
-                skip = true;
-            } else {
+        } else if c == delimiter {
+            if at(bytes, next) != delimiter {
                 return next;
             }
-        } else if escape && at(bytes, i) == b'\\' {
             skip = true;
+        } else {
+            skip = escape && c == b'\\';
         }
+        index = next;
     }
-    bytes.len()
+    index
 }
 
 #[total]
@@ -107,20 +152,17 @@ fn comment(bytes: &[u8]) -> usize {
 }
 
 #[total]
-fn dollar_delimiter(bytes: &[u8]) -> usize {
+fn dollar_delimiter(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.dollar_tag bytes.now (2 ^ usize_bits - 1) }
+{
     let first = at(bytes, 1);
     if first == b'$' {
         return 2;
     }
     if letter(first) {
-        for i in 2..bytes.len() {
-            let c = at(bytes, i);
-            if c == b'$' {
-                return i.saturating_add(1);
-            }
-            if !letter(c) && !digit(c) {
-                break;
-            }
+        let end = prefix(bytes, 2, SCAN_TAG);
+        if at(bytes, end) == b'$' {
+            return end.saturating_add(1);
         }
     }
     0
@@ -141,35 +183,20 @@ fn dollar_quoted(bytes: &[u8], delimiter_len: usize) -> usize {
 }
 
 #[total]
-fn digits(bytes: &[u8], start: usize, base: u8) -> usize {
-    for i in start..bytes.len() {
-        let c = at(bytes, i);
-        let good = match base {
-            2 => matches!(c, b'0' | b'1'),
-            8 => matches!(c, b'0'..=b'7'),
-            16 => digit(c) || matches!(c, b'a'..=b'f' | b'A'..=b'F'),
-            _ => digit(c),
-        };
-        if !good && c != b'_' {
-            return i;
-        }
-    }
-    bytes.len()
-}
-
-#[total]
-fn numeric(bytes: &[u8]) -> usize {
+fn numeric(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.number_end bytes.now (2 ^ usize_bits - 1) }
+{
     if at(bytes, 0) == b'0' {
         match at(bytes, 1) {
-            b'x' | b'X' => return digits(bytes, 2, 16),
-            b'o' | b'O' => return digits(bytes, 2, 8),
-            b'b' | b'B' => return digits(bytes, 2, 2),
+            b'x' | b'X' => return prefix(bytes, 2, 16),
+            b'o' | b'O' => return prefix(bytes, 2, 8),
+            b'b' | b'B' => return prefix(bytes, 2, 2),
             _ => {}
         }
     }
-    let mut end = digits(bytes, 0, 10);
+    let mut end = prefix(bytes, 0, 10);
     if at(bytes, end) == b'.' && at(bytes, end.saturating_add(1)) != b'.' {
-        end = digits(bytes, end.saturating_add(1), 10);
+        end = prefix(bytes, end.saturating_add(1), 10);
     }
     if matches!(at(bytes, end), b'e' | b'E') {
         let mut exponent = end.saturating_add(1);
@@ -177,7 +204,7 @@ fn numeric(bytes: &[u8]) -> usize {
             exponent = exponent.saturating_add(1);
         }
         if digit(at(bytes, exponent)) {
-            end = digits(bytes, exponent, 10);
+            end = prefix(bytes, exponent, 10);
         }
     }
     end
@@ -206,18 +233,13 @@ fn operator_len(bytes: &[u8]) -> usize {
 fn classify(bytes: &[u8]) -> (u8, usize) {
     let c = at(bytes, 0);
     if space(c) {
-        for i in 1..bytes.len() {
-            if !space(at(bytes, i)) {
-                return (SPACE, i);
-            }
-        }
-        return (SPACE, bytes.len());
+        return (SPACE, prefix(bytes, 1, SCAN_SPACE));
     }
     if c == b'\\' {
-        return (META, line(bytes));
+        return (META, prefix(bytes, 0, SCAN_LINE));
     }
     if pair(bytes, 0, b'-', b'-') {
-        return (LINE_COMMENT, line(bytes));
+        return (LINE_COMMENT, prefix(bytes, 0, SCAN_LINE));
     }
     if pair(bytes, 0, b'/', b'*') {
         return (COMMENT, comment(bytes));
@@ -244,19 +266,14 @@ fn classify(bytes: &[u8]) -> (u8, usize) {
             return (DOLLAR, dollar_quoted(bytes, delimiter));
         }
         if digit(at(bytes, 1)) {
-            return (IDENT, digits(bytes, 1, 10));
+            return (IDENT, prefix(bytes, 1, 10));
         }
     }
     if digit(c) || (c == b'.' && digit(at(bytes, 1))) {
         return (NUMBER, numeric(bytes));
     }
     if letter(c) {
-        for i in 1..bytes.len() {
-            if !word_continuation(at(bytes, i)) {
-                return (WORD, i);
-            }
-        }
-        return (WORD, bytes.len());
+        return (WORD, prefix(bytes, 1, SCAN_WORD));
     }
     if operator(c) {
         return (OP, operator_len(bytes));

@@ -1,0 +1,83 @@
+-- Kind bytes precede each frame. A spelling encodes each byte with a leading
+-- 1 and ends with 0, so arbitrary payload bytes cannot blur token boundaries.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from std.Bool use Bool, cond
+from std.List use List, append-nil, append_assoc, cons≢nil, map, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Token : Type 0
+Token = ℕ × List ℕ
+
+abbrev pub payload : List ℕ → List ℕ
+payload [] = [ 0 ]
+payload (byte ∷ rest) = 1 ∷ byte ∷ payload rest
+
+abbrev pub encode : List Token → List ℕ
+encode [] = []
+encode ((kind, bytes) ∷ next) = kind ∷ (payload bytes ++ encode next)
+
+head : List ℕ → ℕ
+head [] = 0
+head (x ∷ _) = x
+
+tail : List ℕ → List ℕ
+tail [] = []
+tail (_ ∷ xs) = xs
+
+payload-split : (l r suffix-l suffix-r : List ℕ)
+    → payload l ++ suffix-l ≡ payload r ++ suffix-r
+    → (l ≡ r) × (suffix-l ≡ suffix-r)
+unfolding head tail
+payload-split [] [] _ _ equal = (refl, ap tail equal)
+payload-split [] (_ ∷ _) _ _ equal = absurd (omega (ap head equal))
+payload-split (_ ∷ _) [] _ _ equal = absurd (omega (ap head equal))
+payload-split (x ∷ xs) (y ∷ ys) suffix-l suffix-r equal =
+    let byte-eq : x ≡ y = ap (λ all. head (tail all)) equal in
+    let rest-eq = payload-split xs ys suffix-l suffix-r (ap (λ all. tail (tail all)) equal) in
+    (rw (byte-eq, rest-eq.0) refl, rest-eq.1)
+
+pub encode-injective : (left right : List Token) → encode left ≡ encode right → left ≡ right
+unfolding head tail
+encode-injective [] [] _ = refl
+encode-injective [] ((_ , _) ∷ _) equal = absurd (cons≢nil (sym equal))
+encode-injective ((_ , _) ∷ _) [] equal = absurd (cons≢nil equal)
+encode-injective ((kind-l, bytes-l) ∷ rest-l) ((kind-r, bytes-r) ∷ rest-r) equal =
+    let kind-eq : kind-l ≡ kind-r = ap head equal in
+    let split = payload-split bytes-l bytes-r (encode rest-l) (encode rest-r) (ap tail equal) in
+    let rest-eq = encode-injective rest-l rest-r split.1 in
+    rw (kind-eq, split.0, rest-eq) refl
+
+pub encode-append : (left right : List Token) → encode (left ++ right) ≡ encode left ++ encode right
+encode-append [] _ = refl
+encode-append ((kind, bytes) ∷ rest) right =
+    ap (λ suffix. kind ∷ (payload bytes ++ suffix)) (encode-append rest right)
+    ∙ rw append_assoc refl
+
+abbrev pub normalize_byte : Bool → ℕ → ℕ
+normalize_byte fold byte = cond fold (to_ascii_lowercase byte) byte
+
+abbrev pub normalized_payload : Bool → List ℕ → List ℕ
+normalized_payload fold bytes = payload (map (normalize_byte fold) bytes)
+
+abbrev pub token_frame : ℕ → Bool → List ℕ → List ℕ
+token_frame kind fold bytes = kind ∷ normalized_payload fold bytes
+
+abbrev pub Encoded : List ℕ → Type 0
+Encoded bytes = (tokens : List Token) × (encode tokens ≡ bytes)
+
+pub encoded-empty : Encoded []
+encoded-empty = ([], refl)
+
+pub encoded-frame : (bytes : List ℕ) (kind : ℕ) (fold : Bool) (spelling : List ℕ)
+    → Encoded bytes → Encoded (bytes ++ token_frame kind fold spelling)
+encoded-frame bytes kind fold spelling previous =
+    let token : Token = (kind, map (normalize_byte fold) spelling) in
+    (previous.0 ++ [ token ],
+     encode-append previous.0 [ token ] ∙ rw (previous.1, append-nil) refl)
+
+pub observed-streams-equal : (before after : List ℕ)
+    → before ≡ after → (input output : List Token)
+    → encode input ≡ before → encode output ≡ after → input ≡ output
+observed-streams-equal before after equal input output first second =
+    encode-injective input output (first ∙ equal ∙ sym second)

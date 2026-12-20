@@ -1,9 +1,21 @@
-from RattleGenerated.Prelude use ThisTarget, length, ◌++◌, ◌≡◌, ◌≤◌, ⊤
+from RattleGenerated.Prelude use ThisTarget, false, length, min, ◌-◌, ◌++◌, ◌≡◌, ◌≤◌, ⊤
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.pgfmt.crate.given use
     layout-candidate-given, layout-multiple_rows-given, layout-signature-given,
-    layout-significant-given, lex-append-given, lex-reassemble-given
+    layout-significant-given, layout-write_token-given, lex-append-given, lex-prefix-given, lex-quoted-given, lex-reassemble-given
+
+from Rattle.pgfmt.specs.Lexical use prefix_end, quote_end
+from Rattle.pgfmt.specs.Tokens use Encoded, normalized_payload, token_frame
+
+abbrev pub lex-prefix {𝓁} : lex-prefix-given {𝓁, _}
+lex-prefix = record {
+  loop-index = λ now.
+    (now.index ≤ length now.bytes.now)
+    × (prefix_end now.mode now.index now.bytes.now
+      ≡ prefix_end now.mode (min now.start (length now.bytes.now)) now.bytes.now);
+  loop-index-measure = λ now. length now.bytes - now.index;
+}
 
 abbrev pub lex-append {𝓁} : lex-append-given {𝓁, _}
 lex-append = record {
@@ -24,9 +36,7 @@ layout-significant = record {
 
 abbrev pub layout-signature {𝓁} : layout-signature-given {𝓁, _}
 layout-signature = record {
-  loop-byte = λ _. ⊤;
-  loop-byte-measure = λ now. length now.byte-iterator;
-  loop-source = λ _. ⊤;
+  loop-source = λ now. Encoded now.result;
   loop-source-measure = λ now. length now.source;
 }
 
@@ -40,4 +50,20 @@ abbrev pub layout-candidate {𝓁} : layout-candidate-given {𝓁, _}
 layout-candidate = record {
   loop-source = λ _. ⊤;
   loop-source-measure = λ now. length now.source;
+}
+
+abbrev pub layout-write_token {𝓁} : layout-write_token-given {𝓁, _}
+layout-write_token = record {
+  loop-byte = λ now.
+    now.out.old ++ normalized_payload now.fold now.byte-iterator
+    ≡ now.args.out.old ++ token_frame now.kind now.fold now.args.token.now;
+}
+
+abbrev pub lex-quoted {𝓁} : lex-quoted-given {𝓁, _}
+lex-quoted = record {
+  loop-index = λ now.
+    (now.index ≤ length now.bytes.now)
+    × (quote_end now.delimiter now.escape now.skip now.index now.bytes.now
+      ≡ quote_end now.delimiter now.escape false (min now.start (length now.bytes.now)) now.bytes.now);
+  loop-index-measure = λ now. length now.bytes - now.index;
 }
