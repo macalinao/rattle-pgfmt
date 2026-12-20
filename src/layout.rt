@@ -222,7 +222,7 @@ use std::marker::Model;
 #[derive(Drop)]
 #[total]
 struct LayoutState<'a> {
-    groups: Vec<(bool, bool, usize, bool, bool)>,
+    groups: Vec<(bool, bool, usize, bool, bool, bool, usize)>,
     depth: usize,
     column: usize,
     clause: bool,
@@ -234,6 +234,8 @@ struct LayoutState<'a> {
     update: bool,
     delete: bool,
     join_prefix: bool,
+    join_target: bool,
+    join_indent: usize,
     case_depth: usize,
     previous: &'a [u8],
     prior_kind: u8,
@@ -247,7 +249,7 @@ struct LayoutState<'a> {
 impl<'a> Model for LayoutState<'a> {
     ghost Value = { specs.State };
     ghost LayoutState = {
-        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix case_depth previous prior_kind gap previous_string statement_style routine_body block_depth. record {
+        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix join_target join_indent case_depth previous prior_kind gap previous_string statement_style routine_body block_depth. record {
         groups = groups;
         depth = depth;
         column = column;
@@ -260,6 +262,8 @@ impl<'a> Model for LayoutState<'a> {
         update = update;
         delete = delete;
         join_prefix = join_prefix;
+        join_target = join_target;
+        join_indent = join_indent;
         case_depth = case_depth;
         previous = previous.now;
         prior_kind = prior_kind;
@@ -338,6 +342,8 @@ fn initial_state<'a>() -> LayoutState<'a>
         update: false,
         delete: false,
         join_prefix: false,
+        join_target: false,
+        join_indent: 0,
         case_depth: 0,
         previous: b"",
         prior_kind: 0,
@@ -364,10 +370,12 @@ fn close_group(state: &mut LayoutState<'_>, close: bool) -> bool
     ensures { (state.new, result) ≡ specs.pop_group state.old close }
 {
     if close {
-        if let Some((_, separate, depth, clause, list)) = state.groups.pop() {
+        if let Some((_, separate, depth, clause, list, target, indent)) = state.groups.pop() {
             state.depth = depth;
             state.clause = clause;
             state.list = list;
+            state.join_target = target;
+            state.join_indent = indent;
             return separate;
         }
     }
@@ -417,7 +425,7 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
         false
     };
     let after_set = conflict | (is_word & in_words(token, &[b"union", b"intersect", b"except", b"limit", b"window"]));
-    let logical = is_word & !inline & in_words(token, &[b"and", b"or"]) & !word(state.previous, b"create");
+    let logical = is_word & (!inline | (state.join_indent > 0)) & in_words(token, &[b"and", b"or"]) & !word(state.previous, b"create");
     let case_end = (state.case_depth > 0) & is_word & word(token, b"end");
     let case_else = (state.case_depth > 0) & is_word & word(token, b"else");
     let block_end = if state.routine_body && is_word && word(token, b"end") && state.case_depth == 0 {
@@ -537,6 +545,7 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
     let case_indent = state.case_depth.saturating_sub(if flags.case_end | flags.case_else | case_when { 1 } else { 0 });
     let same_line_comment = comment(kind) & !line_break(state.gap) & (state.prior_kind != lex::LINE_COMMENT);
     let distinct_keys = flags.open_group & word(state.previous, b"on");
+    let predicate_indent = if flags.logical { state.join_indent } else { 0 };
     let block_indent = state.block_depth.saturating_sub(if flags.block_end { 1 } else { 0 });
     let body_boundary = state.routine_body
         & (flags.block_end | in_words(state.previous, &[b"begin", b"declare"]))
@@ -561,7 +570,7 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
             // Keep adjacency for psql syntax, string continuations and adjacent operators.
             append(out, state.gap);
         } else if !same_line_comment && (break_line || wrap) {
-            column = newline_block(out, indent.saturating_add(case_indent).saturating_add(block_indent),
+            column = newline_block(out, indent.saturating_add(case_indent).saturating_add(block_indent).saturating_add(predicate_indent),
                 options.spaces, flags.terminator & !state.routine_body);
         } else if !tight {
             out.push(b' ');
@@ -579,7 +588,12 @@ fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, rest: &[u8], remove_c
         let (next_kind, next, _) = significant(rest, remove_comments);
         let block = state.table || (next_kind == lex::WORD && in_words(next, &[b"select", b"with"]));
         let separate_close = state.table || (block && word(state.previous, b"as"));
-        state.groups.push((block, separate_close, state.depth, state.clause, state.list));
+        state.groups.push((block, separate_close, state.depth, state.clause, state.list,
+            state.join_target, state.join_indent));
+        let predicate_group = !block && state.join_indent > 0
+            && in_words(state.previous, &[b"on", b"and", b"or", b"not"]);
+        state.join_target = false;
+        state.join_indent = if predicate_group { state.join_indent.saturating_add(1) } else { 0 };
         if block {
             let outer_body = state.clause && !flags.from_subquery;
             state.depth = state.depth.saturating_add(if outer_body { 2 } else { 1 });
@@ -636,6 +650,14 @@ fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'
     }
     state.after_clause = flags.clause_head || flags.clause_suffix;
     state.join_prefix = flags.join && !word(token, b"join");
+    if flags.join || flags.clause_head || flags.after_set || flags.delete_where
+        || token == b";" || (!flags.inline && token == b",") {
+        state.join_indent = 0;
+        state.join_target = flags.join && word(token, b"join");
+    } else if state.join_target && flags.is_word && word(token, b"on") {
+        state.join_indent = 1;
+        state.join_target = false;
+    }
     state.statement_style = update_statement_style(state, flags, kind, token);
     state.previous = token;
     state.prior_kind = kind;

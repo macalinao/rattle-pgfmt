@@ -13,7 +13,7 @@ from std.Path use refl, ◌≡◌
 from text.TextBytes use bytes
 
 abbrev pub Group : Type 0
-Group = Bool × Bool × ℕ × Bool × Bool
+Group = Bool × Bool × ℕ × Bool × Bool × Bool × ℕ
 
 pub record State : Type 0 where
   pub groups : List Group
@@ -28,6 +28,8 @@ pub record State : Type 0 where
   pub update : Bool
   pub delete : Bool
   pub join_prefix : Bool
+  pub join_target : Bool
+  pub join_indent : ℕ
   pub case_depth : ℕ
   pub previous : List ℕ
   pub prior_kind : ℕ
@@ -41,7 +43,7 @@ abbrev pub initial : State
 initial = record {
     groups = []; depth = 0; column = 0; clause = false; list = false; after_clause = false;
     table = false; insert_target = false; insert = false; update = false; delete = false;
-    join_prefix = false; case_depth = 0; previous = []; prior_kind = 0; gap = [];
+    join_prefix = false; join_target = false; join_indent = 0; case_depth = 0; previous = []; prior_kind = 0; gap = [];
     previous_string = false; statement_style = 0; routine_body = false; block_depth = 0;
 }
 
@@ -52,8 +54,8 @@ abbrev pub pop_group : State → Bool → State × Bool
 pop_group s close = cond close
     (elim (last_group s.groups) [
         none ↦ (s, false)
-      | some (_, separate, depth, clause, list) ↦
-          (record s { groups = take (length s.groups - 1) s.groups; depth = depth; clause = clause; list = list }, separate)
+      | some (_, separate, depth, clause, list, target, indent) ↦
+          (record s { groups = take (length s.groups - 1) s.groups; depth = depth; clause = clause; list = list; join_target = target; join_indent = indent }, separate)
     ]) (s, false)
 
 abbrev pub inline_group : List Group → Bool
@@ -151,7 +153,7 @@ prepare cap remove original kind token rest =
         clause_head = clause_head; clause_suffix = clause_suffix;
         join = is_word && not inline && any_word token [ bytes "join", bytes "left", bytes "right", bytes "inner", bytes "outer", bytes "full", bytes "cross", bytes "natural" ];
         after_set = conflict || (is_word && any_word token [ bytes "union", bytes "intersect", bytes "except", bytes "limit", bytes "window" ]);
-        logical = is_word && not inline && any_word token [ bytes "and", bytes "or" ] &&
+        logical = is_word && (not inline || ltb 0 s.join_indent) && any_word token [ bytes "and", bytes "or" ] &&
           not (same_word previous (bytes "create"));
         case_end = ltb 0 s.case_depth && is_word && same_word token (bytes "end");
         case_else = ltb 0 s.case_depth && is_word && same_word token (bytes "else");
@@ -207,6 +209,7 @@ spacing cap spaces width s f kind token =
     let case_indent = s.case_depth - cond (f.case_end || f.case_else || case_when) 1 0 in
     let same_line_comment = is_comment kind && not (has_line_break s.gap) && not (eqb s.prior_kind 4) in
     let distinct_keys = f.open_group && same_word previous (bytes "on") in
+    let predicate_indent = cond f.logical s.join_indent 0 in
     let block_indent = s.block_depth - cond f.block_end 1 0 in
     let body_boundary = s.routine_body &&
       (f.block_end || any_word previous [ bytes "begin", bytes "declare" ]) &&
@@ -225,7 +228,7 @@ spacing cap spaces width s f kind token =
         not (any_word previous [ bytes "as", bytes "in", bytes "values", bytes "check", bytes "exists",
           bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over", bytes "when", bytes "key", bytes "with", bytes "inherits", bytes "to" ])) in
     let wrap = ltb 0 width && not tight && ltb width (add_sat cap (add_sat cap s.column (length token)) 1) in
-    let count = spaces_for cap (add_sat cap (add_sat cap indent case_indent) block_indent) spaces in
+    let count = spaces_for cap (add_sat cap (add_sat cap (add_sat cap indent case_indent) block_indent) predicate_indent) spaces in
     cond (empty previous) ([], s.column)
     (cond (preserve_gap s kind token) (s.gap, s.column)
     (cond (not same_line_comment && (break_line || wrap)) (line_padding (f.terminator && not s.routine_body) count, count)
@@ -253,8 +256,12 @@ enter_group cap remove s f rest =
     let next = first_token cap remove (length rest) rest in
     let block = s.table || (eqb next.0 1 && any_word next.1 [ bytes "select", bytes "with" ]) in
     let separate_close = s.table || (block && same_word s.previous (bytes "as")) in
+    let predicate_group = not block && ltb 0 s.join_indent &&
+      any_word s.previous [ bytes "on", bytes "and", bytes "or", bytes "not" ] in
     cond f.open_group (record s {
-        groups = s.groups ++ [ (block, separate_close, s.depth, s.clause, s.list) ];
+        groups = s.groups ++ [ (block, separate_close, s.depth, s.clause, s.list, s.join_target, s.join_indent) ];
+        join_target = false;
+        join_indent = cond predicate_group (add_sat cap s.join_indent 1) 0;
         depth = cond block (add_sat cap s.depth (cond (s.clause && not f.from_subquery) 2 1)) s.depth;
         clause = not block && s.clause;
         list = cond block s.table s.list;
@@ -279,6 +286,9 @@ follow_clauses cap s f token =
 abbrev pub end_token : State → Flags → ℕ → List ℕ → State
 end_token s f kind token =
     let reset = bytes_equal token (bytes ";") && empty s.groups in
+    let reset_join = f.join || f.clause_head || f.after_set || f.delete_where ||
+      bytes_equal token (bytes ";") || (not f.inline && bytes_equal token (bytes ",")) in
+    let starts_predicate = s.join_target && f.is_word && same_word token (bytes "on") in
     record s {
         clause = not reset && s.clause;
         list = not reset && s.list;
@@ -288,6 +298,8 @@ end_token s f kind token =
         previous_string = eqb kind 2 || (is_comment kind && s.previous_string);
         after_clause = f.clause_head || f.clause_suffix;
         join_prefix = f.join && not (same_word token (bytes "join"));
+        join_indent = cond reset_join 0 (cond starts_predicate 1 s.join_indent);
+        join_target = cond reset_join (f.join && same_word token (bytes "join")) (s.join_target && not starts_predicate);
         statement_style = update_statement_style s f kind token;
         previous = token; prior_kind = kind; gap = [];
     }

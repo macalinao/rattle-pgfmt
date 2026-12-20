@@ -28,8 +28,8 @@ in legacy-encoded fixtures. The strict parser requires UTF-8.
 | pg_format byte-identical second pass | 317 | 323 |
 | Rattle stable, pg_format changes on successful rerun | 43 | 0 |
 | Rattle output unchanged from input | 2 | 0 |
-| Outputs byte-identical to each other | 11 | 66 |
-| Outputs differ | 349 | 257 |
+| Outputs byte-identical to each other | 12 | 67 |
+| Outputs differ | 348 | 256 |
 | Rattle invocation failures | 0 | 0 |
 | pg_format invocation failures | 9 | 0 |
 
@@ -114,7 +114,80 @@ python3 tools/blind_compare.py --formatter bazel-bin/pgfmt --pg-format pg_format
 | 39 | `compression.sql` | pg_format | Groups storage options over separate lines |
 | 40 | `ex78.sql` | pg_format | Aligns CASE actions and JOIN conditions |
 
+## JOIN predicate review
+
+The fresh sample seed was `20261221` and the A/B order seed was `931173`.
+Rattle was at least as readable on **21 of 40** (8 preferred, 13 ties,
+18 pg_format preferred, 1 unavailable). The reviewer applied the same
+excerpt-based rubric. On the preceding seed `20261220`, the reviewer
+re-rated the four changed pairs using order seed `950642` and carried forward
+the other judgments. The result remained **20 of 40**.
+
+Regenerate the side-by-side output and full diffs with the command above
+and the relevant sample and A/B order seeds.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `collate.windows.win1252.sql` | unavailable | One formatter did not produce output |
+| 2 | `ex86.sql` | tie | Comparable INSERT and subquery indentation |
+| 3 | `create_aggregate.sql` | pg_format | Separates aggregate options into readable lists |
+| 4 | `ex88.sql` | pg_format | More structured nested VALUES |
+| 5 | `vacuum_parallel.sql` | tie | Comparable index and SELECT layout |
+| 6 | `ex29.sql` | pg_format | Exposes deeply nested boolean expressions |
+| 7 | `copyencoding.sql` | Rattle | Retains separate psql command lines |
+| 8 | `md5.sql` | tie | Same visible layout |
+| 9 | `memoize.sql` | tie | Comparable nested joins and query clauses |
+| 10 | `explain.sql` | pg_format | Keeps partition bounds together |
+| 11 | `compression.sql` | pg_format | Groups storage parameters separately |
+| 12 | `int4.sql` | pg_format | Separates INSERT targets from VALUES |
+| 13 | `oid.sql` | tie | Comparable table and query layout |
+| 14 | `ex69.sql` | tie | Comparable SQL layout |
+| 15 | `ex75.sql` | Rattle | Shows the second CTE closing delimiter |
+| 16 | `ex116.sql` | Rattle | Keeps multi-character operators visually intact |
+| 17 | `ex125.sql` | pg_format | Separates nested CTE and query boundaries |
+| 18 | `limit.sql` | pg_format | Groups EXPLAIN options and cursor statements |
+| 19 | `ex55.sql` | pg_format | More clearly separates clauses inside the routine |
+| 20 | `delete.sql` | pg_format | Keeps DELETE FROM and the target together |
+| 21 | `generated_virtual.sql` | tie | Similar DDL and ALTER action grouping |
+| 22 | `ex12.sql` | tie | Comparable UPDATE and psql layout |
+| 23 | `unicode.sql` | Rattle | Keeps Unicode escapes and psql commands easy to identify |
+| 24 | `bitmapops.sql` | tie | Comparable index and query organization |
+| 25 | `ex60.sql` | tie | Comparable expression and range-query layout |
+| 26 | `tablespace.sql` | pg_format | Groups tablespace options separately |
+| 27 | `ex119.sql` | Rattle | Keeps consecutive routine definitions aligned |
+| 28 | `partition_info.sql` | tie | Comparable partition-tree query layout |
+| 29 | `init_privs.sql` | pg_format | Keeps GRANT SELECT privileges on a single line |
+| 30 | `ex80.sql` | pg_format | Structures the DDL inside the DO block |
+| 31 | `create_cast.sql` | pg_format | Separates CAST clauses and quoted body statements |
+| 32 | `indexing.sql` | pg_format | Keeps partition bounds and partition strategies grouped |
+| 33 | `type_sanity.sql` | Rattle | Keeps the psql preamble and following SQL separate |
+| 34 | `ex81.sql` | tie | Same comment and column alignment |
+| 35 | `ex38.sql` | pg_format | Separates trigger timing, events and action |
+| 36 | `timestamp.sql` | tie | Comparable timestamp statements and INSERT layout |
+| 37 | `ex126.sql` | Rattle | Gives consecutive INSERTs separate lines |
+| 38 | `generated_stored.sql` | pg_format | Groups partition bounds apart from the next command |
+| 39 | `ex13.sql` | pg_format | More clearly separates recursive column lists and nested statements |
+| 40 | `ex94.sql` | Rattle | Keeps quoted identifiers and query structure readable |
+
+
 ## Representative diffs
+
+The JOIN iteration matches pg_format on this predicate layout. The
+continuation under the parenthesized predicate is indented one additional
+level, and the following WHERE returns to its own indentation.
+
+```sql
+FROM
+    a
+    LEFT JOIN b ON a.id = b.id
+        AND b.x = 2
+        OR b.x = 3
+    JOIN c ON (c.id = b.id
+            AND c.y > 1)
+WHERE
+    a.x = 0
+    AND a.y = 1;
+```
 
 Both formatters produce the following output for a two-action ALTER TABLE.
 
