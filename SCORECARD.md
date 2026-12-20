@@ -259,8 +259,9 @@ Fresh sample seed `20261223`, A/B order seed `812983`. Rattle was at least
 as readable on **24 of 40** (8 preferred, 16 ties, 15 pg_format preferred,
 1 unavailable). The prior sample packets were regenerated with their
 original sample seeds `20261220`, `20261221`, and `20261222` and new
-A/B order seeds `812980`, `812981`, and `812982` respectively. Their scores
-above are historical.
+A/B order seeds `812980`, `812981`, and `812982` respectively. Re-rating the
+17, 13, and 12 changed pairs gave **22 of 40**, **25 of 40**, and **24 of
+40**. The preceding scores had been 22, 21, and 24.
 
 | Pair | Public fixture | Preferred | Layout observation |
 | ---: | --- | --- | --- |
