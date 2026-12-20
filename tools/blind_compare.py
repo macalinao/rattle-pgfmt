@@ -27,7 +27,8 @@ def main():
     parser.add_argument("--pg-format", default="pg_format")
     parser.add_argument("--upstream", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--seed", required=True, type=int)
+    parser.add_argument("--seed", required=True, type=int, help="seed used to sample fixture paths")
+    parser.add_argument("--order-seed", type=int, help="optional separate seed for the A/B order")
     parser.add_argument("--count", default=40, type=int)
     parser.add_argument("--timeout", default=20, type=float)
     args = parser.parse_args()
@@ -42,6 +43,7 @@ def main():
     args.out.mkdir()
     rng = random.Random(args.seed)
     pairs = rng.sample(eligible, args.count)
+    order = rng if args.order_seed is None else random.Random(args.order_seed)
     manifest = []
     with (args.out / "pairs.md").open("w") as packet:
         packet.write("# Blind readability comparison\n\n")
@@ -50,7 +52,7 @@ def main():
             source = path.read_bytes()
             ours, ours_error = run([str(args.formatter.resolve())], source, args.timeout)
             theirs, their_error = run([args.pg_format, "-X", "-"], source, args.timeout)
-            swap = bool(rng.getrandbits(1))
+            swap = bool(order.getrandbits(1))
             a, b = (theirs, ours) if swap else (ours, theirs)
             manifest.append({
                 "pair": index, "fixture": str(path.relative_to(args.upstream)),
@@ -69,7 +71,9 @@ def main():
             packet.write(f"### B\n\n{block(text(b), 'sql')}\n")
             packet.write(f"### Diff\n\n{block(text(b''.join(diff)), 'diff')}\n")
     (args.out / "reveal.json").write_text(
-        json.dumps({"seed": args.seed, "eligible": len(eligible), "pairs": manifest}, indent=2) + "\n"
+        json.dumps({
+            "seed": args.seed, "order_seed": args.order_seed, "eligible": len(eligible), "pairs": manifest,
+        }, indent=2) + "\n"
     )
 
 

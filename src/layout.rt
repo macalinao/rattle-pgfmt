@@ -44,7 +44,7 @@ fn keyword(bytes: &[u8]) -> bool
         b"materialized", b"natural", b"not", b"null", b"offset", b"on", b"or", b"order",
         b"outer", b"over", b"partition", b"primary", b"procedure", b"recursive",
         b"references", b"replace", b"returning", b"returns", b"revoke", b"right",
-        b"rollback", b"select", b"set", b"table", b"then", b"true", b"truncate", b"union",
+        b"rollback", b"select", b"set", b"table", b"then", b"to", b"true", b"truncate", b"union",
         b"unique", b"update", b"using", b"values", b"view", b"when", b"where", b"window",
         b"with",
         b"add", b"rename", b"enable", b"disable", b"validate", b"attach", b"detach", b"immutable", b"stable", b"volatile", b"strict", b"security", b"parallel", b"cost", b"rows", b"support", b"concurrently", b"include",
@@ -380,7 +380,7 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
         state.update = word(token, b"update");
         state.delete = word(token, b"delete");
     }
-    let values = is_word & state.insert & !inline & word(token, b"values");
+    let values = is_word & state.insert & !inline & word(token, b"values") & !word(state.previous, b"default");
     let values_rows = values && multiple_rows(rest, remove_comments);
     let delete_from = state.delete & is_word & word(token, b"from") & word(state.previous, b"delete");
     let delete_where = state.delete & is_word & !inline & word(token, b"where");
@@ -396,12 +396,13 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     }
     let by = is_word & word(token, b"by");
     let clause_suffix = state.after_clause & ((by & in_words(state.previous, &[b"group", b"order"]))
-        | (is_word & in_words(token, &[b"distinct", b"all"]) & word(state.previous, b"select")));
+        | (is_word & in_words(token, &[b"distinct", b"all"]) & word(state.previous, b"select"))
+        | (is_word & word(token, b"on") & word(state.previous, b"distinct")));
     let join = is_word & !inline & in_words(token, &[
         b"join", b"left", b"right", b"inner", b"outer", b"full", b"cross", b"natural",
     ]);
     let after_set = is_word & in_words(token, &[b"union", b"intersect", b"except", b"limit", b"window"]);
-    let logical = is_word & !inline & in_words(token, &[b"and", b"or"]);
+    let logical = is_word & !inline & in_words(token, &[b"and", b"or"]) & !word(state.previous, b"create");
     let case_end = (state.case_depth > 0) & is_word & word(token, b"end");
     let case_else = (state.case_depth > 0) & is_word & word(token, b"else");
     Flags {
@@ -513,17 +514,20 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
     };
     let case_when = (state.case_depth > 0) & flags.is_word & word(token, b"when") & !word(state.previous, b"case");
     let case_indent = state.case_depth.saturating_sub(if flags.case_end | flags.case_else | case_when { 1 } else { 0 });
+    let same_line_comment = comment(kind) & !line_break(state.gap) & (state.prior_kind != lex::LINE_COMMENT);
+    let distinct_keys = flags.open_group & word(state.previous, b"on");
     let break_line = header | flags.closing_block | flags.clause_head | flags.values | flags.delete_where
         | flags.after_set | (flags.join & !state.join_prefix) | flags.logical | flags.case_end
         | flags.case_else | case_when | comma_break | open_block | flags.terminator
-        | (state.after_clause & !flags.clause_suffix & !flags.from_subquery)
+        | (state.after_clause & !flags.clause_suffix & !flags.from_subquery & !distinct_keys)
         | ((state.case_depth > 0) & in_words(state.previous, &[b"then", b"else"]))
         | (state.prior_kind == lex::LINE_COMMENT)
         | (comment(kind) & line_break(state.gap));
     let tight = (token == b";") | (token == b",") | flags.close_group | (token == b"]")
         | (token == b".") | (state.previous == b".") | (token == b"::") | (state.previous == b"::")
         | (token == b"[") | (state.previous == b"[") | (state.previous == b"(")
-        | (flags.open_group & !space_before_open(state) & !state.table & !state.insert_target & (state.previous != b",")
+        | (flags.open_group & !space_before_open(state) & !state.table & !state.insert_target
+            & (state.prior_kind != lex::OP) & (state.previous != b",")
             & !in_words(state.previous, &[b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not", b"conflict", b"join", b"over"]));
     let wrap = (options.width > 0) & !tight
         & (column.saturating_add(token.len()).saturating_add(1) > options.width);
@@ -531,7 +535,7 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
         if preserve_gap(state, kind, token) {
             // Keep adjacency for psql syntax, string continuations and adjacent operators.
             append(out, state.gap);
-        } else if break_line || wrap {
+        } else if !same_line_comment && (break_line || wrap) {
             column = newline_block(out, indent.saturating_add(case_indent), options.spaces, flags.terminator);
         } else if !tight {
             out.push(b' ');

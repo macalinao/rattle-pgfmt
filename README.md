@@ -87,16 +87,16 @@ An inline COPY block must end with a `\.` line for formatting to resume.
 - [Token signatures](src/layout.rt#L164) exactly encode
   the concrete lexer model's significant tokens. [Token framing](specs/Tokens.antt#L40)
   proves that equal signatures have identical kinds, spellings, and boundaries.
-- [Formatter contract](src/layout.rt#L856) proves that the
+- [Formatter contract](src/layout.rt#L860) proves that the
   returned SQL has the same ordered significant-token projection as the input.
   This projection ignores whitespace and includes exact comment bytes by
   default. It excludes comments under `--nocomment` and folds unquoted ASCII
   words when keyword case conversion is enabled. Literal bytes, quoted
   identifiers, numeric spellings, and operators retain their exact spelling.
 
-The [renderer contract](src/layout.rt#L789) proves that
+The [renderer contract](src/layout.rt#L793) proves that
 the executable proposal implements the AnTT layout model. The
-[publication guard](src/layout.rt#L809) proves the exact
+[publication guard](src/layout.rt#L813) proves the exact
 acceptance decision, including the token comparison and second proposed
 layout. The [idempotence theorem](specs/Formatter.antt#L50) applies
 to that model. The public formatter contract proves that its bytes equal the
