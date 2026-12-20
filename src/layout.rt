@@ -52,7 +52,7 @@ fn keyword(bytes: &[u8]) -> bool
         b"trigger", b"before", b"after", b"instead", b"execute", b"each", b"merge", b"matched", b"target", b"source", b"rule", b"also", b"type", b"nothing",
         b"declare", b"cursor", b"hold", b"schema", b"role", b"sequence", b"connection", b"logged",
         b"policy", b"enum", b"domain", b"generated", b"identity",
-        b"move", b"grouping", b"sets", b"rollup", b"cube",
+        b"move", b"grouping", b"sets", b"rollup", b"cube", b"explain", b"exclude",
     ])
 }
 
@@ -605,6 +605,7 @@ fn command_header(state: &LayoutState<'_>, token: &[u8]) -> bool
         15 | 16 => word(token, b"do"),
         21 => in_words(token, &[b"set", b"rename", b"owned", b"restart"]),
         22 => in_words(token, &[b"as", b"for", b"using", b"with"]),
+        27 => in_words(token, &[b"add", b"alter", b"drop", b"rename"]),
         _ => false,
     }
 }
@@ -632,7 +633,7 @@ fn header_break(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
 fn space_before_open(state: &LayoutState<'_>) -> bool
     ensures { result ≡ specs.space_before_open state.now }
 {
-    state.groups.is_empty() & matches!(state.statement_style, 3 | 4 | 7 | 8 | 14)
+    state.groups.is_empty() & matches!(state.statement_style, 3 | 4 | 7 | 8 | 14 | 27)
 }
 
 #[total]
@@ -768,6 +769,9 @@ fn update_statement_style(state: &LayoutState<'_>, flags: &Flags, kind: u8, toke
         & in_words(token, &[b"function", b"procedure"]) {
         return 4;
     }
+    if is_word & word(token, b"text") & in_words(state.previous, &[b"create", b"alter"]) {
+        return 27;
+    }
     if (state.statement_style == 1) && header_break(state, flags, token) {
         return 2;
     }
@@ -819,7 +823,8 @@ fn spacing_indent(
         state.depth.saturating_add(1)
     } else if merge_action | ((state.statement_style == 12) & flags.logical) | conflict_body {
         state.depth.saturating_add(2)
-    } else if header | (flags.values & !flags.values_rows) | (matches!(state.statement_style, 10 | 23) & comma_break) {
+    } else if header | (flags.values & !flags.values_rows) | (matches!(state.statement_style, 10 | 23) & comma_break)
+        | ((state.statement_style == 4) & flags.closing_block) {
         state.depth.saturating_add(1)
     } else if child | flags.clause_head | flags.after_set | flags.delete_where | flags.closing_block {
         state.depth
@@ -841,7 +846,7 @@ fn tight_spacing(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
                 b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not",
                 b"conflict", b"join", b"over", b"when", b"key", b"with", b"inherits", b"to",
                 b"range", b"list", b"hash", b"lateral", b"return", b"and", b"or", b"array", b"copy",
-                b"using", b"unique", b"include", b"only", b"materialized", b"enum", b"sets", b"rollup", b"cube", b"between",
+                b"using", b"unique", b"include", b"only", b"materialized", b"enum", b"sets", b"rollup", b"cube", b"between", b"explain", b"exclude",
             ]))
 }
 
@@ -919,7 +924,7 @@ fn ddl_layout_group(state: &LayoutState<'_>, after_next: &[u8], remove_comments:
     if !state.groups.is_empty() {
         return false;
     }
-    let options = if state.statement_style == 7 {
+    let options = if matches!(state.statement_style, 7 | 27) {
         let (_, next_separator, _) = significant(after_next, remove_comments);
         next_separator == b"="
     } else {
@@ -927,7 +932,8 @@ fn ddl_layout_group(state: &LayoutState<'_>, after_next: &[u8], remove_comments:
     };
     let storage = !state.partition_bounds
         & matches!(state.statement_style, 3 | 6 | 7) & word(state.previous, b"with");
-    options | storage | ((state.statement_style == 13) & type_list)
+    let result_columns = (state.statement_style == 4) & word(state.previous, b"table");
+    options | storage | result_columns | ((state.statement_style == 13) & type_list)
 }
 
 #[total]
@@ -972,6 +978,7 @@ fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8], rest: &
                 && in_words(next, &[b"insert", b"update", b"delete"])));
         let grouping_list = (state.statement_style == 26) && word(state.previous, b"sets");
         let block = state.table || ddl_group || with_query || values_query || query || grouping_list;
+        let result_columns = (state.statement_style == 4) & ddl_group;
         let separate_close = state.table || ddl_group || (block && word(state.previous, b"as"));
         let distinct_keys = state.after_clause & word(state.previous, b"on");
         let policy_argument = (state.statement_style == 22) & state.groups.is_empty()
@@ -988,7 +995,7 @@ fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8], rest: &
             state.insert = false;
             state.update = false;
             state.delete = false;
-            let outer_body = state.clause && !flags.from_subquery;
+            let outer_body = (state.clause & !flags.from_subquery) | result_columns;
             state.depth = state.depth.saturating_add(if outer_body { 2 } else { 1 });
             state.clause = false;
             state.list = state.table || ddl_group || values_query || grouping_list;

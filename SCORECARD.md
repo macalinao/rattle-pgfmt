@@ -1325,6 +1325,111 @@ with an error on `collate.windows.win1252.sql`.
  $routine$
 ```
 
+## Routine result columns and text-search DDL
+
+RETURNS TABLE aligns its result columns below the routine attribute.
+Text-search dictionary options have one entry per line, and ALTER TEXT
+SEARCH puts the action below the object name. EXPLAIN keeps its options
+together and renders its keyword in the selected case.
+
+The checked Bazel build took 57 s and passed both the theorem and verdict.
+The guard continued to accept all 361 public and 323 migration inputs
+accepted by the PostgreSQL scanner. All 692 native lexer, token preservation
+and second-pass checks passed, along with all 531 strict input parses.
+The same two scanner-rejected guard fallbacks remain.
+
+The fresh seed scored **38 of 40** (31 Rattle preferences,
+7 ties, 2 pg_format preferences, and 0 unavailable).
+Every saved seed was regenerated. Its updated score revisits structurally
+changed earlier losses, with the other decisions carried forward.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 822200 | 37 | 13 | 24 | 2 | 1 | 37 |
+| 20261221 | 822201 | 36 | 19 | 17 | 3 | 1 | 36 |
+| 20261222 | 822202 | 35 | 16 | 19 | 4 | 1 | 35 |
+| 20261223 | 822203 | 37 | 21 | 16 | 2 | 1 | 37 |
+| 20261224 | 822204 | 36 | 20 | 16 | 4 | 0 | 36 |
+| 20261225 | 822205 | 37 | 16 | 21 | 3 | 0 | 37 |
+| 20261226 | 822206 | 37 | 16 | 22 | 1 | 1 | 38 |
+| 20261227 | 822207 | 39 | 24 | 15 | 0 | 1 | 39 |
+| 20261228 | 822208 | 37 | 24 | 13 | 1 | 2 | 37 |
+| 20261229 | 822209 | 39 | 20 | 19 | 1 | 0 | 39 |
+| 20261230 | 822210 | 37 | 23 | 14 | 3 | 0 | 37 |
+| 20261231 | 822211 | 39 | 26 | 13 | 1 | 0 | 39 |
+| 20270101 | 831081 | 36 | 27 | 9 | 4 | 0 | 36 |
+| 20270102 | 831082 | 32 | 25 | 11 | 2 | 2 | 36 |
+| 20270103 | 831083 | — | 31 | 7 | 2 | 0 | 38 |
+
+The paired benchmark against the saved speed baseline measured 1.749 ms
+median fixture latency and 2.792 MiB/s, against 1.588 ms and 3.363 MiB/s.
+The 1 MiB case took 0.530 s against 0.440 s. Median latency rose by 10%
+for the fixtures and 20% for the large case, within the 2× budget.
+
+Run the trial command above with these seeds for the full side-by-side
+output and unified diffs. The fresh decisions follow.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `security_label.sql` | Rattle | Keeps the LANGUAGE attribute and the error annotations with their statements |
+| 2 | `inherit.sql` | Rattle | Short EXPLAIN options keep the test queries prominent |
+| 3 | `ex37.sql` | Rattle | Keeps nested policy calls compact and routine attributes aligned |
+| 4 | `numeric.sql` | Rattle | The CTE aliases and compact calls read as units |
+| 5 | `geometry.sql` | Rattle | Keeps custom operators and function calls together across the geometry checks |
+| 6 | `ex24.sql` | pg_format | Indents CASE as a complete argument beneath the aggregate call |
+| 7 | `sqljson.sql` | Rattle | Compact EXPLAIN and derived-table aliases leave the JSON cases easy to locate |
+| 8 | `subselect.sql` | Rattle | Keeps the EXPLAIN unit and row constructor compact |
+| 9 | `ex83.sql` | Rattle | Leaves the quoted literal intact and avoids separating quoted names from calls |
+| 10 | `create_cast.sql` | Rattle | Routine attributes and compact calls are distinct, with inline cast annotations |
+| 11 | `rowsecurity.sql` | Rattle | Keeps the single-quoted routine example intact and draws attention to the MERGE action and ALTER clause |
+| 12 | `regex.sql` | Rattle | Keeps regex annotations beside their tests and EXPLAIN concise |
+| 13 | `numeric_big.sql` | Rattle | Retains the visible CTE alias group and indents the data rows |
+| 14 | `money.sql` | Rattle | Keeps the sign with the numeric cast and the input-check calls compact |
+| 15 | `ex5.sql` | Rattle | Distinguishes the body with indentation and keeps attributes aligned |
+| 16 | `brin_bloom.sql` | Rattle | Storage options and inline error annotations are easy to spot |
+| 17 | `dbsize.sql` | Rattle | Separates the VALUES header and gives every row the same indentation |
+| 18 | `xml.sql` | Rattle | Keeps psql branches distinct and gives its SQL clear boundaries |
+| 19 | `char.sql` | Rattle | Compact numeric input checks |
+| 20 | `ex58.sql` | tie | Comparable CTE and table layout with different comma placement near comments |
+| 21 | `spgist.sql` | tie | Both make the index option clear, with different choices about breaking short option lists |
+| 22 | `ex106.sql` | Rattle | Keeps the projection aligned after nested subqueries |
+| 23 | `ex27.sql` | tie | Equivalent nested join layout |
+| 24 | `ex89.sql` | Rattle | Keeps operator syntax and the comment intact |
+| 25 | `returning.sql` | Rattle | Separates RETURNING and gives its projection items distinct boundaries |
+| 26 | `ex23.sql` | tie | Equivalent statement layout |
+| 27 | `ex40.sql` | Rattle | Body indentation and aligned routine attributes are easier to scan |
+| 28 | `ex111.sql` | Rattle | Compact nested calls |
+| 29 | `ex84.sql` | tie | Equivalent projection and identifier layout |
+| 30 | `pg_ndistinct.sql` | Rattle | Compact calls carry attention to the tested JSON inputs |
+| 31 | `mvcc.sql` | pg_format | Makes the SQL inside the DO block easier to follow |
+| 32 | `merge.sql` | Rattle | Separates the MERGE target, source, and predicates |
+| 33 | `select_distinct_on.sql` | Rattle | Keeps EXPLAIN compact while marking the DISTINCT queries |
+| 34 | `select_having.sql` | tie | Equivalent fixture layout |
+| 35 | `brin.sql` | Rattle | Keeps storage options connected to the table and preserves compact calls |
+| 36 | `ex11.sql` | Rattle | Gives the routine body consistent indentation and aligns its language clause |
+| 37 | `varchar.sql` | Rattle | Keeps input-check calls compact against the quoted arguments |
+| 38 | `ex115.sql` | Rattle | Leaves nested comments recognizable and easy to relate to their expressions |
+| 39 | `ex33.sql` | tie | Equivalent statement layout |
+| 40 | `domain.sql` | Rattle | Keeps the COPY directive and its payload together |
+
+The two fresh losses were `ex24.sql`, where pg_format better separates
+CASE inside an aggregate, and `mvcc.sql`, where it formats statements
+inside the unqualified DO body. Rattle preserves that body's exact bytes.
+The preceding fresh sample rose to 36 of 40 on targeted re-review.
+
+```diff
+-    RETURNS TABLE (role_name name, id int, created_at timestamp(3))
++    RETURNS TABLE (
++        role_name name,
++        id int,
++        created_at timestamp(3)
++    )
+@@
+-ALTER TEXT SEARCH CONFIGURATION cfg ALTER MAPPING REPLACE english_stem WITH simple;
++ALTER TEXT SEARCH CONFIGURATION cfg
++    ALTER MAPPING REPLACE english_stem WITH simple;
+```
+
 ## Representative diffs
 
 Grouped DDL puts storage options on separate lines and keeps partition
