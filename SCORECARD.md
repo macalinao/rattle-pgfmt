@@ -28,8 +28,8 @@ in legacy-encoded fixtures. The strict parser requires UTF-8.
 | pg_format byte-identical second pass | 317 | 323 |
 | Rattle stable, pg_format changes on successful rerun | 43 | 0 |
 | Rattle output unchanged from input | 2 | 0 |
-| Outputs byte-identical to each other | 15 | 71 |
-| Outputs differ | 345 | 252 |
+| Outputs byte-identical to each other | 16 | 72 |
+| Outputs differ | 344 | 251 |
 | Rattle invocation failures | 0 | 0 |
 | pg_format invocation failures | 9 | 0 |
 
@@ -82,6 +82,11 @@ The same alternating benchmark on the routine-declaration revision measured
 1.449 ms median, 16.786 ms p95, 3.468 MiB/s and 0.451 s median on the 1 MiB
 case. The paired baseline run measured 1.417 ms, 15.426 ms, 3.695 MiB/s and
 0.395 s respectively.
+
+On the DDL and command-clause revision, those measures were 2.293 ms,
+20.946 ms, 2.604 MiB/s and 0.512 s. The paired baseline measured 1.995 ms,
+18.516 ms, 2.897 MiB/s and 0.420 s. The largest same-host slowdown among
+these measures was 1.22× on the 1 MiB input.
 
 A cold checked Bazel build with Bazel and external repositories already
 provisioned took 391.4 seconds and ran 59 actions. The following warm
@@ -533,6 +538,94 @@ A synthetic excerpt shows the declaration indentation and routine attribute.
 +    value int;
 +    extra int := 1;
  BEGIN
+```
+
+## DDL and command clauses
+
+Trigger timing, conditions and actions now have separate lines. MERGE
+separates USING, ON and each WHEN action. CREATE TYPE places composite
+members in a list. GRANT and REVOKE stay together, and ON CONFLICT
+assignments appear under DO UPDATE SET.
+
+The checked Bazel build and both corpus runs passed. The 361 public and 323
+migration inputs that PostgreSQL's scanner accepted all passed the guard.
+All 692 native round trips, token checks and second passes succeeded. The
+two scanner-rejected inputs remain the only guard fallbacks.
+
+The reviewer re-rated pairs with a layout change and carried forward earlier
+ratings where both outputs stayed identical apart from keyword case. The
+fresh sample scored **29 of 40**, with 16 Rattle preferences, 13 ties, and
+one reference timeout. Re-running the fresh sample serially produced the
+same pairs and the same timeout on `create_view.sql`. Five old samples improved and one fell from 30 to
+29. In that sample, event-trigger layout rose from a loss to a tie, while
+`create_role.sql` and `identity.sql` favored pg_format's connection limits
+and nested ALTER actions.
+
+| Sample seed | A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 821300 | 30 | 12 | 17 | 10 | 1 | 29 |
+| 20261221 | 821301 | 26 | 15 | 13 | 11 | 1 | 28 |
+| 20261222 | 821302 | 27 | 12 | 16 | 11 | 1 | 28 |
+| 20261223 | 821303 | 30 | 16 | 17 | 6 | 1 | 33 |
+| 20261224 | 821304 | 29 | 20 | 12 | 8 | 0 | 32 |
+| 20261225 | 821305 | 26 | 12 | 16 | 12 | 0 | 28 |
+| 20261226 | 821306 | — | 16 | 13 | 10 | 1 | 29 |
+
+Use the trial command above with these seeds to regenerate the complete
+side-by-side output and diffs.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `guc.sql` | Rattle | Keeps short calls and inline comments with their statements |
+| 2 | `ex72.sql` | tie | Both keep SET search_path FROM CURRENT together |
+| 3 | `domain.sql` | pg_format | Separates domain constraint actions from the command header |
+| 4 | `type_sanity.sql` | Rattle | Keeps the prelude and nested conditions readable |
+| 5 | `polymorphism.sql` | Rattle | Keeps nested calls compact and routines structured |
+| 6 | `ex124.sql` | Rattle | Keeps complex dollar-quoted expressions recognizable |
+| 7 | `ex70.sql` | pg_format | Separates the long TRUNCATE targets |
+| 8 | `time.sql` | Rattle | Keeps inline error annotations with their expressions |
+| 9 | `create_function_sql.sql` | Rattle | Retains readable quoted SQL and routine attributes |
+| 10 | `json.sql` | Rattle | Keeps inline annotations and compact JSON operations |
+| 11 | `create_view.sql` | unavailable | A reference invocation failed |
+| 12 | `stats_ext.sql` | tie | One has a clearer statistics command and the other compact routine parameters |
+| 13 | `ex48.sql` | pg_format | Rule actions stay distinct from their headers |
+| 14 | `collate.sql` | Rattle | Comments and short EXPLAIN statements remain near their subject |
+| 15 | `ex47.sql` | tie | One has clearer CTE scope and the other clearer rule actions |
+| 16 | `xmlmap.sql` | pg_format | The cursor query is visibly nested |
+| 17 | `timetz.sql` | Rattle | Keeps inline annotations beside time expressions |
+| 18 | `ex99.sql` | tie | Both structure the query body and differ on view and CTE boundaries |
+| 19 | `uuid.sql` | tie | Both separate column definitions and insert statements |
+| 20 | `alter_table.sql` | tie | Both separate ALTER actions and make command boundaries clear |
+| 21 | `tsdicts.sql` | pg_format | Groups text-search options and separates mapping actions |
+| 22 | `ex67.sql` | tie | Equivalent statement structure |
+| 23 | `ex32.sql` | pg_format | Foreign key references have clearer separation |
+| 24 | `dbsize.sql` | tie | Function and signed-argument spacing differ without obscuring either layout |
+| 25 | `ex27.sql` | tie | Equivalent nested LATERAL layout |
+| 26 | `incremental_sort.sql` | tie | Both have coherent EXPLAIN and SELECT boundaries |
+| 27 | `create_procedure.sql` | Rattle | Keeps procedural attributes and error annotations together |
+| 28 | `ex108.sql` | Rattle | Routine attributes and separate CREATE and ALTER language commands stay clear |
+| 29 | `ex22.sql` | tie | Equivalent statement structure |
+| 30 | `inet.sql` | pg_format | Signed arguments and INSERT boundaries read clearly |
+| 31 | `ex15.sql` | pg_format | Separates the long LATERAL queries and join conditions |
+| 32 | `ex13.sql` | Rattle | Keeps the CTE alias list compact and action boundaries visible |
+| 33 | `ex16.sql` | pg_format | Clearly separates the reference and continues the string at a consistent indent |
+| 34 | `ex127.sql` | Rattle | Keeps opaque text and line boundaries recognizable |
+| 35 | `expressions.sql` | Rattle | Keeps short expressions together and aligns routine attributes |
+| 36 | `ex42.sql` | tie | Both organize CTE expressions, with different function and closing-parenthesis spacing |
+| 37 | `drop_operator.sql` | pg_format | Operator definitions remain recognizable across the script |
+| 38 | `lock.sql` | Rattle | Keeps psql setup commands distinct from SQL |
+| 39 | `gin.sql` | tie | Storage and array clauses are comparably clear |
+| 40 | `create_function_c.sql` | Rattle | psql setup and routine attributes stay coherent |
+
+The remaining losses include query groups introduced by comments, cursor
+queries, foreign key references, and some rule actions.
+
+```diff
+-CREATE trigger audit_change before UPDATE ON items FOR each ROW WHEN (new.qty <> old.qty) execute FUNCTION audit_qty();
++CREATE TRIGGER audit_change
++    BEFORE UPDATE ON items FOR EACH ROW
++    WHEN (new.qty <> old.qty)
++    EXECUTE FUNCTION audit_qty();
 ```
 
 ## Representative diffs
