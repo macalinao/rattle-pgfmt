@@ -224,7 +224,77 @@ The command in the first trial regenerates the paired diffs with these seeds.
 | 40 | `ex30.sql` | pg_format | More structured procedural bodies |
 
 
+## Grouped DDL review
+
+Fresh sample seed `20261223`, A/B order seed `812983`. Rattle was at least
+as readable on **24 of 40** (8 preferred, 16 ties, 15 pg_format preferred,
+1 unavailable). The prior sample packets were regenerated with their
+original sample seeds `20261220`, `20261221`, and `20261222` and new
+A/B order seeds `812980`, `812981`, and `812982` respectively. Their scores
+above are historical.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `ex80.sql` | pg_format | Makes nested DO definitions easy to scan |
+| 2 | `ex23.sql` | tie | Same visible layout |
+| 3 | `ex118.sql` | pg_format | Splits trigger timing, target and action |
+| 4 | `ex79.sql` | pg_format | Separates MERGE branches and actions |
+| 5 | `copyselect.sql` | pg_format | Places the COPY destination on its own line |
+| 6 | `ex26.sql` | pg_format | Separates embedded PREPARE commands |
+| 7 | `date.sql` | Rattle | Keeps inline explanations attached |
+| 8 | `database.sql` | tie | Comparable ALTER DATABASE statements |
+| 9 | `encoding.sql` | Rattle | Avoids runaway indentation after psql commands |
+| 10 | `horology.sql` | tie | Comparable date and time query layout |
+| 11 | `ex25.sql` | tie | Both group storage options |
+| 12 | `ex72.sql` | pg_format | Keeps the routine SET attribute together |
+| 13 | `partition_info.sql` | tie | Comparable partition-tree queries |
+| 14 | `ex120.sql` | pg_format | Separates grouped query expressions |
+| 15 | `brin_multi.sql` | tie | Comparable table and query layout |
+| 16 | `rowsecurity.sql` | tie | Comparable policy and query indentation |
+| 17 | `collate.utf8.sql` | tie | Comparable collation query layout |
+| 18 | `ex7.sql` | pg_format | Keeps array expressions together |
+| 19 | `polymorphism.sql` | tie | Both structure aggregate options and function clauses |
+| 20 | `ex119.sql` | Rattle | Keeps successive routine declarations aligned |
+| 21 | `collate.icu.utf8.sql` | unavailable | One formatter did not produce output |
+| 22 | `create_function_c.sql` | Rattle | Keeps psql commands distinct from SQL |
+| 23 | `ex11.sql` | pg_format | Gives more structure to the DO body |
+| 24 | `ex123.sql` | Rattle | Makes literal and expression boundaries clearer |
+| 25 | `ex121.sql` | Rattle | Keeps escaped psql separators in their statements |
+| 26 | `ex16.sql` | tie | Comparable table constraints and index layout |
+| 27 | `case.sql` | tie | Comparable CASE and query layout |
+| 28 | `ex64.sql` | pg_format | Indents the declaration list |
+| 29 | `plancache.sql` | tie | Both keep partition bounds visible |
+| 30 | `rowtypes.sql` | pg_format | Groups composite types and EXPLAIN options |
+| 31 | `indirect_toast.sql` | Rattle | Keeps psql and SQL lines distinct |
+| 32 | `namespace.sql` | pg_format | Separates nested schema definitions |
+| 33 | `ex88.sql` | pg_format | More clearly separates VALUES and subqueries |
+| 34 | `tsrf.sql` | tie | Comparable SELECT lists and aggregates |
+| 35 | `prepare.sql` | pg_format | Separates prepared command arguments and clauses |
+| 36 | `box.sql` | tie | Comparable spatial query layout |
+| 37 | `create_type.sql` | Rattle | Avoids growing indentation across routine definitions |
+| 38 | `ex110.sql` | tie | Comparable CTE and query indentation |
+| 39 | `ex60.sql` | tie | Comparable column and range-query layout |
+| 40 | `ex1.sql` | pg_format | More clearly nests the CASE expressions |
+
+
 ## Representative diffs
+
+Grouped DDL puts storage options on separate lines and keeps partition
+bounds together.
+
+```sql
+CREATE TABLE sales (
+    id integer NOT NULL,
+    region integer,
+    CONSTRAINT sales_pk PRIMARY KEY (id, region)
+) WITH (
+    fillfactor = 80,
+    autovacuum_enabled = FALSE
+);
+
+CREATE TABLE sales_west PARTITION OF sales_part
+FOR VALUES FROM (0) TO (100);
+```
 
 The procedural revision aligns branch headers, statements and handler actions
 in a compact routine. Case and inner token spelling are preserved.

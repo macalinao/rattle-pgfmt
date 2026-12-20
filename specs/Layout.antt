@@ -39,13 +39,14 @@ pub record State : Type 0 where
   pub routine_body : Bool
   pub block_depth : ℕ
   pub handler_level : ℕ
+  pub partition_bounds : Bool
 
 abbrev pub initial : State
 initial = record {
     groups = []; depth = 0; column = 0; clause = false; list = false; after_clause = false;
     table = false; insert_target = false; insert = false; update = false; delete = false;
     join_prefix = false; join_target = false; join_indent = 0; case_depth = 0; previous = []; prior_kind = 0; gap = [];
-    previous_string = false; statement_style = 0; routine_body = false; block_depth = 0; handler_level = 0;
+    previous_string = false; statement_style = 0; routine_body = false; block_depth = 0; handler_level = 0; partition_bounds = false;
 }
 
 abbrev pub last_group : List Group → Option Group
@@ -114,6 +115,18 @@ pub record Flags : Type 0 where
   pub block_end : Bool
   pub handler_end : Bool
 
+abbrev pub table_ddl_style : ℕ → Bool
+table_ddl_style style = eqb style 1 || eqb style 2 || eqb style 6
+
+abbrev pub ddl_partition_clause : ℕ → State → Bool → List ℕ → List ℕ → Bool
+ddl_partition_clause cap s is_word token rest =
+    let partition = same_word token (bytes "partition") in
+    let for_values = same_word token (bytes "for") in
+    cond (is_word && empty s.groups && table_ddl_style s.statement_style && (partition || for_values))
+      (let next = first_token cap true (length rest) rest in
+       (partition && same_word next.1 (bytes "by")) ||
+       (for_values && same_word next.1 (bytes "values"))) false
+
 abbrev pub prepare : ℕ → Bool → State → ℕ → List ℕ → List ℕ → State × Flags
 prepare cap remove original kind token rest =
     let open_group = bytes_equal token (bytes "(") in
@@ -134,8 +147,9 @@ prepare cap remove original kind token rest =
     let delete_from = delete && is_word && same_word token (bytes "from") && same_word previous (bytes "delete") in
     let delete_where = delete && is_word && not inline && same_word token (bytes "where") in
     let update_clause = update && is_word && not inline && any_word token [ bytes "update", bytes "set" ] in
+    let partition_from = s.partition_bounds && same_word token (bytes "from") && same_word previous (bytes "values") in
     let clause_head = update_clause || values_rows ||
-      (is_word && not inline && not delete_from && not delete_where &&
+      (is_word && not inline && not delete_from && not delete_where && not partition_from &&
         any_word token [ bytes "select", bytes "from", bytes "where", bytes "having", bytes "group", bytes "order", bytes "returning" ]) in
     let insert_target = cond (is_word && insert && same_word token (bytes "into")) true
         (cond (is_word && any_word token [ bytes "select", bytes "values", bytes "default" ]) false s.insert_target) in
@@ -153,13 +167,14 @@ prepare cap remove original kind token rest =
           ltb 0 s.handler_level && not (ltb (add_sat cap s.handler_level 1) s.block_depth)
             && not (any_word next.1 [ bytes "if", bytes "loop", bytes "case" ])))
         (false, false) in
+    let partition_clause = ddl_partition_clause cap s is_word token rest in
     (record s { insert = insert; update = update; delete = delete; insert_target = insert_target },
       record {
         open_group = open_group; close_group = close_group; inline = inline; closing_block = popped.1;
         is_word = is_word; values = values; values_rows = values_rows; delete_where = delete_where;
         clause_head = clause_head; clause_suffix = clause_suffix;
         join = is_word && not inline && any_word token [ bytes "join", bytes "left", bytes "right", bytes "inner", bytes "outer", bytes "full", bytes "cross", bytes "natural" ];
-        after_set = conflict || (is_word && any_word token [ bytes "union", bytes "intersect", bytes "except", bytes "limit", bytes "window" ]);
+        after_set = partition_clause || conflict || (is_word && any_word token [ bytes "union", bytes "intersect", bytes "except", bytes "limit", bytes "window" ]);
         logical = is_word && (not inline || ltb 0 s.join_indent) && any_word token [ bytes "and", bytes "or" ] &&
           not (same_word previous (bytes "create"));
         case_end = ltb 0 s.case_depth && is_word && same_word token (bytes "end");
@@ -185,7 +200,7 @@ header_break s f token =
      (eqb s.statement_style 4 && any_word token routine_attributes))
 
 abbrev pub space_before_open : State → Bool
-space_before_open s = empty s.groups && (eqb s.statement_style 3 || eqb s.statement_style 4)
+space_before_open s = empty s.groups && (eqb s.statement_style 3 || eqb s.statement_style 4 || eqb s.statement_style 7)
 
 abbrev pub update_statement_style : State → Flags → ℕ → List ℕ → ℕ
 update_statement_style s f kind token =
@@ -195,11 +210,15 @@ update_statement_style s f kind token =
           (empty s.previous || bytes_equal s.previous (bytes ";") || is_comment s.prior_kind || eqb s.prior_kind 5)) 5
       (cond (eqb s.statement_style 5 && eqb kind 1 &&
           any_word token [ bytes "select", bytes "insert", bytes "update", bytes "delete" ]) 0
+      (cond (eqb kind 1 && same_word token (bytes "table") &&
+          any_word s.previous [ bytes "create", bytes "temp", bytes "temporary", bytes "unlogged" ]) 6
+      (cond (eqb kind 1 && same_word s.previous (bytes "create") &&
+          any_word token [ bytes "aggregate", bytes "operator", bytes "tablespace" ]) 7
       (cond (eqb kind 1 && same_word s.previous (bytes "alter") && same_word token (bytes "table")) 1
       (cond (eqb kind 1 && any_word s.previous [ bytes "create", bytes "unique" ] && same_word token (bytes "index")) 3
       (cond (eqb kind 1 && any_word s.previous [ bytes "create", bytes "replace" ]
           && any_word token [ bytes "function", bytes "procedure" ]) 4
-      (cond (eqb s.statement_style 1 && header_break s f token) 2 s.statement_style)))))))
+      (cond (eqb s.statement_style 1 && header_break s f token) 2 s.statement_style)))))))))
       s.statement_style
 
 abbrev pub branch_arm : ℕ → State → Flags → List ℕ → Bool
@@ -244,7 +263,7 @@ spacing cap spaces width s f kind token =
       (f.open_group && not (space_before_open s) && not s.table && not s.insert_target &&
         not (eqb s.prior_kind 6) && not (bytes_equal previous (bytes ",")) &&
         not (any_word previous [ bytes "as", bytes "in", bytes "values", bytes "check", bytes "exists",
-          bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over", bytes "when", bytes "key", bytes "with", bytes "inherits", bytes "to" ])) in
+          bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over", bytes "when", bytes "key", bytes "with", bytes "inherits", bytes "to", bytes "range", bytes "list", bytes "hash" ])) in
     let wrap = ltb 0 width && not tight && ltb width (add_sat cap (add_sat cap s.column (length token)) 1) in
     let count = spaces_for cap (add_sat cap (add_sat cap (add_sat cap indent case_indent) block_indent) predicate_indent) spaces in
     cond (empty previous) ([], s.column)
@@ -265,15 +284,21 @@ keywords = [
     bytes "over", bytes "partition", bytes "primary", bytes "procedure", bytes "recursive", bytes "references", bytes "replace", bytes "returning",
     bytes "returns", bytes "revoke", bytes "right", bytes "rollback", bytes "select", bytes "set", bytes "table", bytes "then",
     bytes "to", bytes "true", bytes "truncate", bytes "union", bytes "unique", bytes "update", bytes "using", bytes "values", bytes "view",
-    bytes "when", bytes "where", bytes "window", bytes "with", bytes "current", bytes "following", bytes "preceding", bytes "row", bytes "unbounded",
+    bytes "when", bytes "where", bytes "window", bytes "with", bytes "current", bytes "following", bytes "preceding", bytes "row", bytes "unbounded", bytes "of", bytes "range",
     bytes "add", bytes "rename", bytes "enable", bytes "disable", bytes "validate", bytes "attach", bytes "detach", bytes "immutable", bytes "stable", bytes "volatile", bytes "strict", bytes "security", bytes "parallel", bytes "cost", bytes "rows", bytes "support", bytes "concurrently", bytes "include"
 ]
 
 abbrev pub enter_group : ℕ → Bool → State → Flags → List ℕ → State
 enter_group cap remove s f rest =
     let next = first_token cap remove (length rest) rest in
-    let block = s.table || (eqb next.0 1 && any_word next.1 [ bytes "select", bytes "with" ]) in
-    let separate_close = s.table || (block && same_word s.previous (bytes "as")) in
+    let options_group = cond (empty s.groups && eqb s.statement_style 7)
+      (bytes_equal (first_token cap remove (length next.2) next.2).1 (bytes "=")) false in
+    let storage_group = empty s.groups && not s.partition_bounds &&
+      (eqb s.statement_style 3 || eqb s.statement_style 6 || eqb s.statement_style 7) &&
+      same_word s.previous (bytes "with") in
+    let ddl_group = options_group || storage_group in
+    let block = s.table || ddl_group || (eqb next.0 1 && any_word next.1 [ bytes "select", bytes "with" ]) in
+    let separate_close = s.table || ddl_group || (block && same_word s.previous (bytes "as")) in
     let predicate_group = not block && ltb 0 s.join_indent &&
       any_word s.previous [ bytes "on", bytes "and", bytes "or", bytes "not" ] in
     cond f.open_group (record s {
@@ -282,14 +307,14 @@ enter_group cap remove s f rest =
         join_indent = cond predicate_group (add_sat cap s.join_indent 1) 0;
         depth = cond block (add_sat cap s.depth (cond (s.clause && not f.from_subquery) 2 1)) s.depth;
         clause = not block && s.clause;
-        list = cond block s.table s.list;
+        list = cond block (s.table || ddl_group) s.list;
         table = false; insert_target = false;
     }) s
 
 abbrev pub follow_clauses : ℕ → State → Flags → List ℕ → State
 follow_clauses cap s f token =
     let create_table = f.is_word && same_word token (bytes "table") &&
-      any_word s.previous [ bytes "create", bytes "temporary", bytes "unlogged" ] in
+      any_word s.previous [ bytes "create", bytes "temp", bytes "temporary", bytes "unlogged" ] in
     let case_depth = cond (f.is_word && same_word token (bytes "case") && not (same_word s.previous (bytes "end"))) (add_sat cap s.case_depth 1)
       (cond f.case_end (s.case_depth - 1) s.case_depth) in
     let opens = same_word token (bytes "begin") ||
@@ -316,7 +341,7 @@ end_token s f kind token =
     record s {
         clause = not reset && s.clause;
         list = not reset && s.list;
-        table = not reset && s.table;
+        table = not reset && not (f.after_set && same_word token (bytes "for")) && s.table;
         insert_target = not reset && s.insert_target;
         case_depth = cond (reset && not s.routine_body) 0 s.case_depth;
         previous_string = eqb kind 2 || (is_comment kind && s.previous_string);
@@ -324,6 +349,7 @@ end_token s f kind token =
         join_prefix = f.join && not (same_word token (bytes "join"));
         join_indent = cond reset_join 0 (cond starts_predicate 1 s.join_indent);
         join_target = cond reset_join (f.join && same_word token (bytes "join")) (s.join_target && not starts_predicate);
+        partition_bounds = not reset && (s.partition_bounds || (f.after_set && same_word token (bytes "for")));
         statement_style = update_statement_style s f kind token;
         previous = token; prior_kind = kind; gap = [];
     }

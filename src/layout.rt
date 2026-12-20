@@ -47,7 +47,7 @@ fn keyword(bytes: &[u8]) -> bool
         b"references", b"replace", b"returning", b"returns", b"revoke", b"right",
         b"rollback", b"select", b"set", b"table", b"then", b"to", b"true", b"truncate", b"union",
         b"unique", b"update", b"using", b"values", b"view", b"when", b"where", b"window",
-        b"with", b"current", b"following", b"preceding", b"row", b"unbounded",
+        b"with", b"current", b"following", b"preceding", b"row", b"unbounded", b"of", b"range",
         b"add", b"rename", b"enable", b"disable", b"validate", b"attach", b"detach", b"immutable", b"stable", b"volatile", b"strict", b"security", b"parallel", b"cost", b"rows", b"support", b"concurrently", b"include",
     ])
 }
@@ -245,12 +245,13 @@ struct LayoutState<'a> {
     routine_body: bool,
     block_depth: usize,
     handler_level: usize,
+    partition_bounds: bool,
 }
 
 impl<'a> Model for LayoutState<'a> {
     ghost Value = { specs.State };
     ghost LayoutState = {
-        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix join_target join_indent case_depth previous prior_kind gap previous_string statement_style routine_body block_depth handler_level. record {
+        λ groups depth column clause list after_clause table insert_target insert update delete join_prefix join_target join_indent case_depth previous prior_kind gap previous_string statement_style routine_body block_depth handler_level partition_bounds. record {
         groups = groups;
         depth = depth;
         column = column;
@@ -274,6 +275,7 @@ impl<'a> Model for LayoutState<'a> {
         routine_body = routine_body;
         block_depth = block_depth;
         handler_level = handler_level;
+        partition_bounds = partition_bounds;
     } };
     ghost any = { specs.initial };
 }
@@ -357,6 +359,7 @@ fn initial_state<'a>() -> LayoutState<'a>
         routine_body: false,
         block_depth: 0,
         handler_level: 0,
+        partition_bounds: false,
     }
 }
 
@@ -388,6 +391,28 @@ fn close_group(state: &mut LayoutState<'_>, close: bool) -> bool
 }
 
 #[total]
+fn table_ddl_style(style: u8) -> bool
+    ensures { result ≡ specs.table_ddl_style style }
+{
+    matches!(style, 1 | 2 | 6)
+}
+
+#[total]
+fn ddl_partition_clause(state: &LayoutState<'_>, is_word: bool, token: &[u8], rest: &[u8]) -> bool
+    ensures { result ≡ specs.ddl_partition_clause (2 ^ usize_bits - 1) state.now is_word token.now rest.now }
+{
+    if is_word && state.groups.is_empty() && table_ddl_style(state.statement_style) {
+        let partition = word(token, b"partition");
+        let for_values = word(token, b"for");
+        if partition || for_values {
+            let (_, next, _) = significant(rest, true);
+            return (partition & word(next, b"by")) | (for_values & word(next, b"values"));
+        }
+    }
+    false
+}
+
+#[total]
 fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], remove_comments: bool) -> Flags
     ensures { (state.new, result) ≡ specs.prepare (2 ^ usize_bits - 1) remove_comments state.old kind token.now rest.now }
 {
@@ -407,8 +432,9 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     let delete_from = state.delete & is_word & word(token, b"from") & word(state.previous, b"delete");
     let delete_where = state.delete & is_word & !inline & word(token, b"where");
     let update_clause = state.update & is_word & !inline & (word(token, b"update") | word(token, b"set"));
+    let partition_from = state.partition_bounds & word(token, b"from") & word(state.previous, b"values");
     let clause_head = update_clause | values_rows | (is_word & !inline
-        & !delete_from & !delete_where & in_words(token, &[
+        & !delete_from & !delete_where & !partition_from & in_words(token, &[
             b"select", b"from", b"where", b"having", b"group", b"order", b"returning",
         ]));
     if is_word & state.insert & word(token, b"into") {
@@ -429,7 +455,8 @@ fn prepare(state: &mut LayoutState<'_>, kind: u8, token: &[u8], rest: &[u8], rem
     } else {
         false
     };
-    let after_set = conflict | (is_word & in_words(token, &[b"union", b"intersect", b"except", b"limit", b"window"]));
+    let partition_clause = ddl_partition_clause(state, is_word, token, rest);
+    let after_set = partition_clause | conflict | (is_word & in_words(token, &[b"union", b"intersect", b"except", b"limit", b"window"]));
     let logical = is_word & (!inline | (state.join_indent > 0)) & in_words(token, &[b"and", b"or"]) & !word(state.previous, b"create");
     let case_end = (state.case_depth > 0) & is_word & word(token, b"end");
     let case_else = (state.case_depth > 0) & is_word & word(token, b"else");
@@ -470,7 +497,7 @@ fn header_break(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
 fn space_before_open(state: &LayoutState<'_>) -> bool
     ensures { result ≡ specs.space_before_open state.now }
 {
-    state.groups.is_empty() & ((state.statement_style == 3) | (state.statement_style == 4))
+    state.groups.is_empty() & ((state.statement_style == 3) | (state.statement_style == 4) | (state.statement_style == 7))
 }
 
 #[total]
@@ -491,6 +518,14 @@ fn update_statement_style(state: &LayoutState<'_>, flags: &Flags, kind: u8, toke
     if (state.statement_style == 5) & (kind == lex::WORD)
         & in_words(token, &[b"select", b"insert", b"update", b"delete"]) {
         return 0;
+    }
+    if (kind == lex::WORD) & word(token, b"table")
+        & in_words(state.previous, &[b"create", b"temp", b"temporary", b"unlogged"]) {
+        return 6;
+    }
+    if (kind == lex::WORD) & word(state.previous, b"create")
+        & in_words(token, &[b"aggregate", b"operator", b"tablespace"]) {
+        return 7;
     }
     if (kind == lex::WORD) & word(state.previous, b"alter") & word(token, b"table") {
         return 1;
@@ -584,7 +619,7 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
         | (token == b"[") | (state.previous == b"[") | (state.previous == b"(")
         | (flags.open_group & !space_before_open(state) & !state.table & !state.insert_target
             & (state.prior_kind != lex::OP) & (state.previous != b",")
-            & !in_words(state.previous, &[b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not", b"conflict", b"join", b"over", b"when", b"key", b"with", b"inherits", b"to"]));
+            & !in_words(state.previous, &[b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not", b"conflict", b"join", b"over", b"when", b"key", b"with", b"inherits", b"to", b"range", b"list", b"hash"]));
     let wrap = (options.width > 0) & !tight
         & (column.saturating_add(token.len()).saturating_add(1) > options.width);
     if !state.previous.is_empty() {
@@ -607,9 +642,18 @@ fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, rest: &[u8], remove_c
     ensures { state.new ≡ specs.enter_group (2 ^ usize_bits - 1) remove_comments state.old flags.now rest.now }
 {
     if flags.open_group {
-        let (next_kind, next, _) = significant(rest, remove_comments);
-        let block = state.table || (next_kind == lex::WORD && in_words(next, &[b"select", b"with"]));
-        let separate_close = state.table || (block && word(state.previous, b"as"));
+        let (next_kind, next, after_next) = significant(rest, remove_comments);
+        let options_group = if state.groups.is_empty() && state.statement_style == 7 {
+            let (_, next_separator, _) = significant(after_next, remove_comments);
+            next_separator == b"="
+        } else {
+            false
+        };
+        let storage_group = state.groups.is_empty() && !state.partition_bounds
+            && matches!(state.statement_style, 3 | 6 | 7) && word(state.previous, b"with");
+        let ddl_group = options_group || storage_group;
+        let block = state.table || ddl_group || (next_kind == lex::WORD && in_words(next, &[b"select", b"with"]));
+        let separate_close = state.table || ddl_group || (block && word(state.previous, b"as"));
         state.groups.push((block, separate_close, state.depth, state.clause, state.list,
             state.join_target, state.join_indent));
         let predicate_group = !block && state.join_indent > 0
@@ -620,7 +664,7 @@ fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, rest: &[u8], remove_c
             let outer_body = state.clause && !flags.from_subquery;
             state.depth = state.depth.saturating_add(if outer_body { 2 } else { 1 });
             state.clause = false;
-            state.list = state.table;
+            state.list = state.table || ddl_group;
         }
         state.table = false;
         state.insert_target = false;
@@ -639,7 +683,7 @@ fn follow_clauses(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8])
         state.clause = true;
         state.list = false;
     }
-    if flags.is_word && word(token, b"table") && in_words(state.previous, &[b"create", b"temporary", b"unlogged"]) {
+    if flags.is_word && word(token, b"table") && in_words(state.previous, &[b"create", b"temp", b"temporary", b"unlogged"]) {
         state.table = true;
     }
     if state.routine_body && flags.is_word {
@@ -691,6 +735,12 @@ fn end_token<'a>(state: &mut LayoutState<'a>, flags: &Flags, kind: u8, token: &'
     } else if state.join_target && flags.is_word && word(token, b"on") {
         state.join_indent = 1;
         state.join_target = false;
+    }
+    if token == b";" && state.groups.is_empty() {
+        state.partition_bounds = false;
+    } else if flags.after_set && word(token, b"for") {
+        state.partition_bounds = true;
+        state.table = false;
     }
     state.statement_style = update_statement_style(state, flags, kind, token);
     state.previous = token;
