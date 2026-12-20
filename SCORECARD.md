@@ -28,8 +28,8 @@ in legacy-encoded fixtures. The strict parser requires UTF-8.
 | pg_format byte-identical second pass | 317 | 323 |
 | Rattle stable, pg_format changes on successful rerun | 43 | 0 |
 | Rattle output unchanged from input | 2 | 0 |
-| Outputs byte-identical to each other | 12 | 67 |
-| Outputs differ | 348 | 256 |
+| Outputs byte-identical to each other | 15 | 71 |
+| Outputs differ | 345 | 252 |
 | Rattle invocation failures | 0 | 0 |
 | pg_format invocation failures | 9 | 0 |
 
@@ -67,6 +67,16 @@ The optimized renderer skips the routine-body scan for candidate SQL with
 no dollar delimiter. Seven alternating 1 MiB runs measured a median of
 580 ms before the change and 522 ms after it (10% lower elapsed time). All
 692 corpus outputs were byte-identical to the preceding formatter.
+
+For the embedded-statement revision, an alternating comparison against
+`b2da041` ran three passes over all 361 scanner-accepted public fixtures
+and seven passes on the same 1 MiB input. It measured the two checked
+binaries on the same host, including process startup and captured stdout.
+
+| Build | Median fixture | P95 fixture | Public throughput | Median 1 MiB | Large throughput |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `b2da041` | 1.346 ms | 15.184 ms | 3.883 MiB/s | 0.406 s | 2.468 MiB/s |
+| Embedded statements | 1.474 ms | 16.089 ms | 3.562 MiB/s | 0.391 s | 2.520 MiB/s |
 
 A cold checked Bazel build with Bazel and external repositories already
 provisioned took 391.4 seconds and ran 59 actions. The following warm
@@ -332,6 +342,103 @@ run is tracked separately.
 | | `namespace.sql` | CREATE SCHEMA leaves nested DDL on the authorization line. |
 | Reference unavailable (1) | `collate.icu.utf8.sql` | pg_format exceeded the trial's 20-second timeout. |
 
+## Embedded statements
+
+The renderer now keeps nested query state within its own group. This puts
+nested CTEs and their consuming INSERT on separate lines, keeps array
+elements in their brackets, separates rows in a derived VALUES table, and
+gives the embedded PREPARE statement and COPY destination separate lines.
+A block comment followed by a newline keeps that boundary.
+
+Bazel checked the theorem and verdict in a normal build. The comparison
+reported zero publish-guard fallbacks on 361 scanner-accepted public
+fixtures and 323 migration inputs. All 692 native round trips, native token
+checks and second passes succeeded. The two scanner-rejected fallbacks
+above still account for all guard fallbacks.
+
+The same reviewer generated a fresh 40-fixture sample and re-rated changed
+pairs from all four earlier samples after shuffling the A/B order. The earlier
+judgments carried forward for byte-identical pairs. For the fresh seed, seven
+changed pairs were re-rated after a final indentation adjustment. Rattle was
+**at least as readable on 26 of 40** fresh pairs (19 preferred and seven ties).
+The target is 36 of 40.
+
+| Sample seed | Final A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 821100 | 22 | 12 | 15 | 12 | 1 | 27 |
+| 20261221 | 821101 | 25 | 13 | 13 | 13 | 1 | 26 |
+| 20261222 | 821102 | 24 | 10 | 16 | 13 | 1 | 26 |
+| 20261223 | 821103 | 24 | 14 | 14 | 11 | 1 | 28 |
+| 20261224 | 821104 | — | 19 | 7 | 14 | 0 | 26 |
+
+The fresh pairs are below. Use the trial command above with each sample and
+order seed to regenerate all outputs and unified diffs.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `drop_operator.sql` | pg_format | Operator definitions remain recognizable across the script |
+| 2 | `temp.sql` | pg_format | Nested DO statements and cleanup are easier to follow |
+| 3 | `ex110.sql` | tie | Both separate the nested query and routine header clearly |
+| 4 | `ex48.sql` | pg_format | Rule actions have visible boundaries |
+| 5 | `ex122.sql` | Rattle | Keeps the bit literal and function call together |
+| 6 | `partition_join.sql` | tie | Both separate join clauses and EXPLAIN options clearly |
+| 7 | `btree_index.sql` | Rattle | psql commands and the following statements have clear boundaries |
+| 8 | `psql.sql` | Rattle | Keeps extended-protocol commands and SQL on recognizable lines |
+| 9 | `ex87.sql` | Rattle | Aligns join targets with the surrounding nested query body |
+| 10 | `ex123.sql` | Rattle | String literal columns and adjacent comments remain legible |
+| 11 | `identity.sql` | pg_format | Separates the ALTER TABLE and sequence actions |
+| 12 | `aggregates.sql` | Rattle | psql prelude stays distinct from SQL |
+| 13 | `ex29.sql` | pg_format | Separates a deeply parenthesized predicate into readable conditions |
+| 14 | `advisory_lock.sql` | tie | The advisory-lock queries have comparable layout |
+| 15 | `json_encoding.sql` | Rattle | Keeps short NOT IN and trailing comments together |
+| 16 | `create_misc.sql` | Rattle | Keeps INHERITS readable in a compact statement |
+| 17 | `matview.sql` | tie | Both make the main query easy to find |
+| 18 | `ex96.sql` | pg_format | Nested joins and set operands have clearer scope |
+| 19 | `predicate.sql` | Rattle | Simple EXPLAIN statements stay compact ahead of each query |
+| 20 | `portals_p2.sql` | pg_format | Indentation distinguishes cursor declarations from their queries |
+| 21 | `ex116.sql` | Rattle | Groups custom operator names and operands coherently |
+| 22 | `json.sql` | Rattle | Preserves inline comments and compact JSON operations |
+| 23 | `ex67.sql` | tie | The sampled layouts are equivalent |
+| 24 | `ex47.sql` | pg_format | Trigger and rule actions remain easier to scan |
+| 25 | `ex23.sql` | tie | The sampled layouts are equivalent |
+| 26 | `expressions.sql` | Rattle | Keeps short expressions together and aligns routine attributes |
+| 27 | `union.sql` | Rattle | Indents derived VALUES rows and keeps the nested set operation under its JOIN |
+| 28 | `random.sql` | pg_format | Indents the procedural declaration list clearly |
+| 29 | `euc_kr.sql` | Rattle | The conditional psql directives each have their own line |
+| 30 | `ex76.sql` | pg_format | UPDATE assignments have clear boundaries in ON CONFLICT |
+| 31 | `event_trigger_login.sql` | pg_format | Keeps GRANT and trigger actions easy to find |
+| 32 | `xml.sql` | Rattle | Keeps psql directives and XML test sections distinct |
+| 33 | `ex6.sql` | pg_format | Consistently spaces table constraints and references |
+| 34 | `ex124.sql` | Rattle | Keeps complex dollar-quoted expressions recognizable |
+| 35 | `ex50.sql` | pg_format | The declarations stand out as a block |
+| 36 | `circle.sql` | tie | Comparison predicates and the short inserts are comparably readable |
+| 37 | `fast_default.sql` | Rattle | Keeps compact calls and separates ALTER TABLE actions |
+| 38 | `psql_pipeline.sql` | Rattle | Keeps protocol commands distinct from SQL |
+| 39 | `ex17.sql` | pg_format | Indents the declaration list in the routine |
+| 40 | `collate.sql` | Rattle | Comments and short EXPLAIN statements remain near their subject |
+
+The remaining fresh losses include unindented routine declarations, dense
+trigger and rule actions, and embedded cursor queries and ON CONFLICT
+assignments. Unqualified DO bodies stay opaque under the language-binding
+rule. Recognized routine bodies retain the same inner token stream.
+
+This synthetic diff shows how the renderer now keeps arrays compact and
+indents rows inside a derived VALUES relation.
+
+```diff
+ SELECT
+     q.k,
+-    array[1,
+-    2,
+-    3]
+-FROM (VALUES (1), (2), (3)) AS q(k);
++    array[1, 2, 3]
++FROM (
++    VALUES (1),
++        (2),
++        (3)) AS q(k);
+```
+
 ## Representative diffs
 
 Grouped DDL puts storage options on separate lines and keeps partition
@@ -437,8 +544,8 @@ inner token stream, so the lowercase body keywords stay unchanged.
 
 On the public `ex110.sql` fixture, Rattle produces the same bytes on the
 second pass while pg_format changes them. The larger readability gaps are
-procedural and SQL function bodies, clause recognition for statements
-embedded in PREPARE and rule definitions, and grouping of DDL options.
+procedural declaration blocks, clause recognition for statements embedded
+in rules, and grouping of DDL options.
 
 In blind pair 26 (`ex107.sql`), Rattle's end-of-line comment stays attached
 to the preceding SELECT.
