@@ -51,6 +51,7 @@ fn keyword(bytes: &[u8]) -> bool
         b"add", b"rename", b"enable", b"disable", b"validate", b"attach", b"detach", b"immutable", b"stable", b"volatile", b"strict", b"security", b"parallel", b"cost", b"rows", b"support", b"concurrently", b"include",
         b"trigger", b"before", b"after", b"instead", b"execute", b"each", b"merge", b"matched", b"target", b"source", b"rule", b"also", b"type", b"nothing",
         b"declare", b"cursor", b"hold", b"schema", b"role", b"sequence", b"connection", b"logged",
+        b"policy", b"enum", b"domain", b"generated", b"identity",
     ])
 }
 
@@ -477,8 +478,9 @@ fn conflict_assignments(state: &LayoutState<'_>, token: &[u8]) -> bool
 fn query_clause_allowed(state: &LayoutState<'_>, token: &[u8]) -> bool
     ensures { result ≡ specs.query_clause_allowed state.now token.now }
 {
-    (state.statement_style != 14)
+    !matches!(state.statement_style, 14 | 22)
         & !((state.statement_style == 15) & word(state.previous, b"on") & word(token, b"select"))
+        & !(!state.after_clause & word(state.previous, b"distinct") & word(token, b"from"))
 }
 
 #[total]
@@ -558,10 +560,12 @@ fn command_header(state: &LayoutState<'_>, token: &[u8]) -> bool
     ensures { result ≡ specs.command_header state.now token.now }
 {
     match state.statement_style {
+        9 => (state.previous == b")") & word(token, b"to"),
         11 => in_words(token, &[b"before", b"after", b"instead", b"when", b"execute"]),
         12 => (state.case_depth == 0) & in_words(token, &[b"using", b"on", b"when"]),
         15 | 16 => word(token, b"do"),
         21 => in_words(token, &[b"set", b"rename", b"owned", b"restart"]),
+        22 => in_words(token, &[b"as", b"for", b"using", b"with"]),
         _ => false,
     }
 }
@@ -570,16 +574,19 @@ fn command_header(state: &LayoutState<'_>, token: &[u8]) -> bool
 fn header_break(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
     ensures { result ≡ specs.header_break state.now flags.now token.now }
 {
-    let alter_action = ((state.statement_style == 1) & !word(state.previous, b"table"))
-        | ((state.statement_style == 2) & (state.previous == b","));
-    let alter = alter_action & in_words(token, &[
+    if !flags.is_word || !state.groups.is_empty() {
+        return false;
+    }
+    let alter_action = ((state.statement_style == 1) && !in_words(state.previous, &[b"table", b"type", b"domain"]))
+        || ((state.statement_style == 2) && (state.previous == b","));
+    let alter = alter_action && in_words(token, &[
         b"add", b"alter", b"drop", b"rename", b"enable", b"disable", b"validate", b"attach", b"detach",
     ]);
-    let routine = (state.statement_style == 4) & in_words(token, &[
+    let routine = (state.statement_style == 4) && in_words(token, &[
         b"returns", b"language", b"immutable", b"stable", b"volatile", b"strict", b"security",
         b"parallel", b"cost", b"rows", b"set", b"support", b"as",
     ]);
-    flags.is_word & state.groups.is_empty() & (alter | routine | command_header(state, token))
+    alter || routine || command_header(state, token)
 }
 
 #[total]
@@ -593,7 +600,7 @@ fn space_before_open(state: &LayoutState<'_>) -> bool
 fn scoped_statement_start(state: &LayoutState<'_>, is_word: bool, token: &[u8]) -> bool
     ensures { result ≡ specs.scoped_statement_start state.now is_word token.now }
 {
-    if !is_word || !state.groups.is_empty() {
+    if !matches!(state.statement_style, 17 | 19) || !is_word || !state.groups.is_empty() {
         return false;
     }
     match state.statement_style {
@@ -615,36 +622,39 @@ fn command_style(state: &LayoutState<'_>, flags: &Flags, is_word: bool, start: b
     ensures { result ≡ specs.command_style state.now flags.now is_word start scope token.now }
 {
     if is_word {
-        let cte_done = (state.statement_style == 5) & (state.previous == b")");
-        if (start | cte_done) & word(token, b"merge") {
+        let cte_done = (state.statement_style == 5) && (state.previous == b")");
+        if (start || cte_done) && word(token, b"merge") {
             return 12;
         }
-        if start & in_words(token, &[b"grant", b"revoke"]) {
+        if start && in_words(token, &[b"grant", b"revoke"]) {
             return 14;
         }
-        if word(token, b"trigger") & in_words(state.previous, &[b"create", b"constraint", b"event"]) {
+        if word(token, b"trigger") && in_words(state.previous, &[b"create", b"constraint", b"event"]) {
             return 11;
         }
-        if word(state.previous, b"create") & word(token, b"type") {
+        if word(token, b"type") && word(state.previous, b"create") {
             return 13;
         }
-        if word(state.previous, b"create") & word(token, b"rule") {
+        if word(token, b"rule") && word(state.previous, b"create") {
             return 15;
         }
-        if state.insert & flags.after_set & word(token, b"on") {
+        if state.insert && flags.after_set && word(token, b"on") {
             return 16;
         }
-        if start & !state.routine_body & word(token, b"declare") {
+        if start && !state.routine_body && word(token, b"declare") {
             return 17;
         }
-        if word(state.previous, b"create") & word(token, b"schema") {
+        if word(token, b"schema") && word(state.previous, b"create") {
             return 19;
         }
-        if in_words(state.previous, &[b"create", b"alter"]) & word(token, b"role") {
+        if word(token, b"role") && in_words(state.previous, &[b"create", b"alter"]) {
             return 20;
         }
-        if word(state.previous, b"alter") & word(token, b"sequence") {
+        if word(token, b"sequence") && word(state.previous, b"alter") {
             return 21;
+        }
+        if word(token, b"policy") && in_words(state.previous, &[b"create", b"alter"]) {
+            return 22;
         }
     }
     if scope { 0 } else { state.statement_style }
@@ -686,7 +696,7 @@ fn update_statement_style(state: &LayoutState<'_>, flags: &Flags, kind: u8, toke
         & in_words(token, &[b"aggregate", b"operator", b"tablespace"]) {
         return 7;
     }
-    if (kind == lex::WORD) & word(state.previous, b"alter") & word(token, b"table") {
+    if (kind == lex::WORD) && word(state.previous, b"alter") && in_words(token, &[b"table", b"type", b"domain"]) {
         return 1;
     }
     if (kind == lex::WORD) & in_words(state.previous, &[b"create", b"unique"]) & word(token, b"index") {
@@ -696,7 +706,7 @@ fn update_statement_style(state: &LayoutState<'_>, flags: &Flags, kind: u8, toke
         & in_words(token, &[b"function", b"procedure"]) {
         return 4;
     }
-    if (state.statement_style == 1) & header_break(state, flags, token) {
+    if (state.statement_style == 1) && header_break(state, flags, token) {
         return 2;
     }
     command_style(state, flags, is_word, start, scope, token)
@@ -763,13 +773,13 @@ fn tight_spacing(state: &LayoutState<'_>, flags: &Flags, token: &[u8]) -> bool
     (token == b";") | (token == b",") | flags.close_group | (token == b"]")
         | (token == b".") | (state.previous == b".") | (token == b"::") | (state.previous == b"::")
         | (token == b"[") | (state.previous == b"[") | (state.previous == b"(")
-        | (flags.open_group & !space_before_open(state) & !state.table & !state.insert_target
-            & (state.prior_kind != lex::OP) & (state.previous != b",")
-            & !in_words(state.previous, &[
+        | (flags.open_group && !space_before_open(state) && !state.table && !state.insert_target
+            && (state.prior_kind != lex::OP) && (state.previous != b",")
+            && !in_words(state.previous, &[
                 b"as", b"in", b"values", b"check", b"exists", b"from", b"where", b"on", b"not",
                 b"conflict", b"join", b"over", b"when", b"key", b"with", b"inherits", b"to",
                 b"range", b"list", b"hash", b"lateral", b"return", b"and", b"or", b"array", b"copy",
-                b"using", b"unique", b"include", b"only", b"materialized",
+                b"using", b"unique", b"include", b"only", b"materialized", b"enum",
             ]))
 }
 
@@ -834,8 +844,8 @@ fn render_spacing(out: &mut Vec<u8>, state: &LayoutState<'_>, flags: &Flags, kin
 }
 
 #[total]
-fn ddl_layout_group(state: &LayoutState<'_>, after_next: &[u8], remove_comments: bool, as_group: bool) -> bool
-    ensures { result ≡ specs.ddl_layout_group (2 ^ usize_bits - 1) remove_comments state.now after_next.now as_group }
+fn ddl_layout_group(state: &LayoutState<'_>, after_next: &[u8], remove_comments: bool, type_list: bool) -> bool
+    ensures { result ≡ specs.ddl_layout_group (2 ^ usize_bits - 1) remove_comments state.now after_next.now type_list }
 {
     if !state.groups.is_empty() {
         return false;
@@ -848,7 +858,7 @@ fn ddl_layout_group(state: &LayoutState<'_>, after_next: &[u8], remove_comments:
     };
     let storage = !state.partition_bounds
         & matches!(state.statement_style, 3 | 6 | 7) & word(state.previous, b"with");
-    options | storage | ((state.statement_style == 13) & as_group)
+    options | storage | ((state.statement_style == 13) & type_list)
 }
 
 #[total]
@@ -867,13 +877,16 @@ fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8], rest: &
         // Leading comments belong to the group but do not determine its layout.
         let (next_kind, next, after_next) = significant(rest, true);
         let as_group = word(state.previous, b"as");
-        let ddl_group = ddl_layout_group(state, after_next, remove_comments, as_group);
+        let type_list = as_group | word(state.previous, b"enum");
+        let ddl_group = ddl_layout_group(state, after_next, remove_comments, type_list);
         let with_query = next_kind == lex::WORD && word(next, b"with");
         let values_query = next_kind == lex::WORD && word(next, b"values");
         let query = (next_kind == lex::WORD) && (word(next, b"select")
-            || (as_group && in_words(next, &[b"insert", b"update", b"delete"])));
+            || ((as_group || word(state.previous, b"copy")) && in_words(next, &[b"insert", b"update", b"delete"])));
         let block = state.table || ddl_group || with_query || values_query || query;
         let separate_close = state.table || ddl_group || (block && word(state.previous, b"as"));
+        let policy_argument = (state.statement_style == 22) & state.groups.is_empty()
+            & in_words(state.previous, &[b"using", b"check"]);
         state.groups.push((block, separate_close, state.depth, state.clause, state.list,
             state.join_target, state.join_indent, state.statement_style, (state.insert, state.update, state.delete)));
         let predicate_group = !block && state.join_indent > 0
@@ -889,6 +902,9 @@ fn enter_group(state: &mut LayoutState<'_>, flags: &Flags, token: &[u8], rest: &
             state.depth = state.depth.saturating_add(if outer_body { 2 } else { 1 });
             state.clause = false;
             state.list = state.table || ddl_group || values_query;
+        }
+        if policy_argument {
+            state.depth = state.depth.saturating_add(1);
         }
         state.table = false;
         state.insert_target = false;

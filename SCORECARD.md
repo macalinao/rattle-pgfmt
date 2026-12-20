@@ -25,13 +25,13 @@ in legacy-encoded fixtures. The strict parser requires UTF-8.
 | Rattle output accepted by the strict parser | 208 | 323 |
 | pg_format output accepted by the strict parser | 200 | 323 |
 | Rattle byte-identical second pass | 369 | 323 |
-| pg_format byte-identical second pass | 316 | 323 |
-| Rattle stable, pg_format changes on successful rerun | 42 | 0 |
+| pg_format byte-identical second pass | 317 | 323 |
+| Rattle stable, pg_format changes on successful rerun | 43 | 0 |
 | Rattle output unchanged from input | 2 | 0 |
 | Outputs byte-identical to each other | 15 | 73 |
-| Outputs differ | 343 | 250 |
+| Outputs differ | 345 | 250 |
 | Rattle invocation failures | 0 | 0 |
-| pg_format invocation failures | 11 | 0 |
+| pg_format invocation failures | 9 | 0 |
 
 All 531 strictly parseable inputs remained parseable. The previous layout
 had 137 actual guard fallbacks on the 361 scanner-accepted fixtures
@@ -94,6 +94,13 @@ alternating baseline measured 3.121 ms, 21.617 ms, 2.252 MiB/s and 0.474 s.
 The 1 MiB slowdown was 1.36× in that run and 1.39× in the first paired run.
 The absolute large-file latency exceeded twice the historical 0.296 s in
 both runs. Concurrent host workloads also raised the paired baseline.
+
+The policy and enum revision avoids keyword scans when the current token
+cannot start a header break or a parenthesized group. In the same
+alternating benchmark it measured 1.176 ms median, 14.186 ms p95,
+3.975 MiB/s, and 0.347 s on 1 MiB. The paired baseline measured 1.237 ms,
+14.682 ms, 4.047 MiB/s and 0.364 s. The 1 MiB result is also within 2× of
+the historical 0.296 s.
 
 A cold checked Bazel build with Bazel and external repositories already
 provisioned took 391.4 seconds and ran 59 actions. The following warm
@@ -737,6 +744,96 @@ COPY with embedded DML, and IS DISTINCT FROM. pg_format timed out on
 +        ORDER BY
 +            at
 +        LIMIT 1) event ON TRUE;
+```
+
+## Policies, type declarations and embedded COPY commands
+
+CREATE and ALTER POLICY now separate the operation, USING expression and
+WITH CHECK, and nested queries remain inside the policy argument. Enum
+members and ALTER TYPE or DOMAIN actions get their own lines. COPY
+formats embedded INSERT, UPDATE and DELETE and indents the destination.
+IS DISTINCT FROM remains part of its predicate.
+
+The checked Bazel build and corpus rerun retained zero publish-guard
+fallbacks on 361 public and 323 migration scanner-accepted inputs. All
+692 native round-trip, token, and byte-idempotence checks passed. The two
+scanner-rejected fallbacks remain the only fallbacks.
+
+The fresh sample reached **32 of 40**, with 23 Rattle preferences and nine
+ties. A saved random sample reached **37 of 40**. The two reference timeouts
+in the fresh sample were `triggers.sql` and `misc_functions.sql`.
+
+| Sample seed | Final A/B order seed | Previous at least as readable | Rattle | Tie | pg_format | Unavailable | At least as readable |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20261220 | 821600 | 32 | 12 | 20 | 7 | 1 | 32 |
+| 20261221 | 821601 | 28 | 16 | 12 | 11 | 1 | 28 |
+| 20261222 | 821602 | 29 | 14 | 16 | 9 | 1 | 30 |
+| 20261223 | 821603 | 34 | 17 | 19 | 3 | 1 | 36 |
+| 20261224 | 821604 | 34 | 20 | 14 | 6 | 0 | 34 |
+| 20261225 | 821605 | 31 | 13 | 18 | 9 | 0 | 31 |
+| 20261226 | 821606 | 31 | 16 | 16 | 7 | 1 | 32 |
+| 20261227 | 821607 | 32 | 23 | 14 | 2 | 1 | 37 |
+| 20261228 | 821608 | — | 23 | 9 | 6 | 2 | 32 |
+
+The reviewer first rated changed layouts with order seeds `821500` through
+`821508`. The final adjustment re-rated the changed layouts in the order
+above. The trial command regenerates the complete pairwise diffs.
+
+| Pair | Public fixture | Preferred | Layout observation |
+| ---: | --- | --- | --- |
+| 1 | `timetz.sql` | Rattle | Keeps time expressions compact and annotations inline |
+| 2 | `stats_ext.sql` | tie | One has a clearer statistics command and the other compact routine parameters |
+| 3 | `ex122.sql` | Rattle | Keeps bit-literal spelling and its call together |
+| 4 | `ex56.sql` | Rattle | Keeps qualified view names and default INSERT clauses together |
+| 5 | `create_schema.sql` | Rattle | Indents schema children with consistent column and index grouping |
+| 6 | `ex70.sql` | pg_format | Separates the long TRUNCATE targets |
+| 7 | `ex109.sql` | pg_format | Keeps fetch direction and cursor name in one command |
+| 8 | `ex115.sql` | Rattle | Nested comments and adjacent SQL remain recognizable |
+| 9 | `ex106.sql` | Rattle | Scalar subqueries stay distinct from adjacent list items |
+| 10 | `triggers.sql` | unavailable | The reference invocation failed |
+| 11 | `float8.sql` | tie | INSERT and function calls are comparably legible |
+| 12 | `functional_deps.sql` | Rattle | Keeps test annotations beside the commands |
+| 13 | `mvcc.sql` | pg_format | Nested procedural query boundaries are easier to follow |
+| 14 | `ex9.sql` | pg_format | Breaks CREATE TABLE from the CTE query and retains coherent assignment identifiers |
+| 15 | `lseg.sql` | Rattle | Keeps geometry annotations with their input |
+| 16 | `tstypes.sql` | Rattle | Retains annotations beside the text-search calls |
+| 17 | `largeobject.sql` | Rattle | Keeps psql directives on distinct lines |
+| 18 | `collate.utf8.sql` | Rattle | Separates psql conditionals from SQL |
+| 19 | `ex60.sql` | Rattle | Operator names and operands retain recognizable boundaries |
+| 20 | `btree_index.sql` | Rattle | Keeps psql setup directives and SQL distinct |
+| 21 | `oid8.sql` | Rattle | Keeps short calls and error annotations coherent |
+| 22 | `ex85.sql` | tie | One keeps linked names together and the other has clearer JOIN and CTE indentation |
+| 23 | `sqljson.sql` | Rattle | Does not split JSON aggregate syntax into separate SQL clauses |
+| 24 | `misc_functions.sql` | unavailable | The reference invocation failed |
+| 25 | `ex20.sql` | tie | Comparable clause layout |
+| 26 | `event_trigger.sql` | tie | Both visibly separate event actions and make routine clauses legible |
+| 27 | `ex43.sql` | Rattle | Keeps nested CASE selectors and results together |
+| 28 | `jsonpath_encoding.sql` | Rattle | Keeps short predicates and trailing annotations together |
+| 29 | `merge.sql` | Rattle | Separates the MERGE match and action clauses clearly |
+| 30 | `horology.sql` | Rattle | Keeps date literals recognizable and comments attached |
+| 31 | `replica_identity.sql` | pg_format | Gives DELETE FROM and the predicate clear boundaries |
+| 32 | `brin_bloom.sql` | Rattle | Compact EXPLAIN and nested calls keep query tests easy to scan |
+| 33 | `updatable_views.sql` | tie | One separates the MERGE source and the other gives ALTER VIEW actions clear scope |
+| 34 | `ex76.sql` | tie | Both separate ON CONFLICT assignments, with different subquery and predicate indentation |
+| 35 | `ex7.sql` | tie | Comparable statement layout |
+| 36 | `gist.sql` | Rattle | Breaks out index storage options |
+| 37 | `create_function_sql.sql` | Rattle | Retains readable quoted SQL and routine attributes |
+| 38 | `cluster.sql` | pg_format | Separates foreign partition bounds and keeps each range intact |
+| 39 | `ex55.sql` | Rattle | Groups SELECT INTO clearly inside the routine |
+| 40 | `event_trigger_login.sql` | tie | Both separate event-trigger actions and keep GRANT together |
+
+The remaining fresh losses included long TRUNCATE target lists, cursor
+FETCH layout, CREATE TABLE AS WITH boundaries, DELETE after a comment, and
+foreign partition bounds. Nested statements in unqualified DO remain
+opaque.
+
+```diff
+-CREATE TYPE color AS enum('red', 'green', 'blue');
++CREATE TYPE color AS ENUM (
++    'red',
++    'green',
++    'blue'
++);
 ```
 
 ## Representative diffs

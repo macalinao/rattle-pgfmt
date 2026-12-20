@@ -161,8 +161,9 @@ conflict_assignments s token =
 
 abbrev pub query_clause_allowed : State → List ℕ → Bool
 query_clause_allowed s token =
-    not (eqb s.statement_style 14) &&
-    not (eqb s.statement_style 15 && same_word s.previous (bytes "on") && same_word token (bytes "select"))
+    not (eqb s.statement_style 14 || eqb s.statement_style 22) &&
+    not (eqb s.statement_style 15 && same_word s.previous (bytes "on") && same_word token (bytes "select")) &&
+    not (not s.after_clause && same_word s.previous (bytes "distinct") && same_word token (bytes "from"))
 
 abbrev pub set_boundary : State → List ℕ → Bool
 set_boundary s token =
@@ -238,17 +239,19 @@ routine_attributes = [ bytes "returns", bytes "language", bytes "immutable", byt
 
 abbrev pub command_header : State → List ℕ → Bool
 command_header s token =
-    cond (eqb s.statement_style 11) (any_word token [ bytes "before", bytes "after", bytes "instead", bytes "when", bytes "execute" ])
+    cond (eqb s.statement_style 9) (bytes_equal s.previous (bytes ")") && same_word token (bytes "to"))
+    (cond (eqb s.statement_style 11) (any_word token [ bytes "before", bytes "after", bytes "instead", bytes "when", bytes "execute" ])
     (cond (eqb s.statement_style 12) (eqb s.case_depth 0 && any_word token [ bytes "using", bytes "on", bytes "when" ])
     (cond (eqb s.statement_style 15 || eqb s.statement_style 16) (same_word token (bytes "do"))
-    (cond (eqb s.statement_style 21) (any_word token [ bytes "set", bytes "rename", bytes "owned", bytes "restart" ]) false)))
+    (cond (eqb s.statement_style 21) (any_word token [ bytes "set", bytes "rename", bytes "owned", bytes "restart" ])
+    (cond (eqb s.statement_style 22) (any_word token [ bytes "as", bytes "for", bytes "using", bytes "with" ]) false)))))
 
 abbrev pub header_break : State → Flags → List ℕ → Bool
 header_break s f token =
-    f.is_word && empty s.groups &&
-    (((eqb s.statement_style 1 && not (same_word s.previous (bytes "table"))) ||
-       (eqb s.statement_style 2 && bytes_equal s.previous (bytes ","))) && any_word token alter_actions ||
-     (eqb s.statement_style 4 && any_word token routine_attributes) || command_header s token)
+    cond (not f.is_word || not (empty s.groups)) false
+      (((eqb s.statement_style 1 && not (any_word s.previous [ bytes "table", bytes "type", bytes "domain" ])) ||
+         (eqb s.statement_style 2 && bytes_equal s.previous (bytes ","))) && any_word token alter_actions ||
+       (eqb s.statement_style 4 && any_word token routine_attributes) || command_header s token)
 
 abbrev pub space_before_open : State → Bool
 space_before_open s = empty s.groups &&
@@ -256,7 +259,7 @@ space_before_open s = empty s.groups &&
 
 abbrev pub scoped_statement_start : State → Bool → List ℕ → Bool
 scoped_statement_start s is_word token =
-    cond (not is_word || not (empty s.groups)) false
+    cond (not (eqb s.statement_style 17 || eqb s.statement_style 19) || not is_word || not (empty s.groups)) false
       (cond (eqb s.statement_style 17)
         (same_word s.previous (bytes "for") && any_word token [ bytes "select", bytes "with", bytes "values", bytes "table" ])
         (cond (eqb s.statement_style 19) (any_word token [ bytes "create", bytes "grant" ]) false))
@@ -273,13 +276,14 @@ command_style s f is_word start scope token =
       (cond ((start || cte_done) && same_word token (bytes "merge")) 12
       (cond (start && any_word token [ bytes "grant", bytes "revoke" ]) 14
       (cond (same_word token (bytes "trigger") && any_word s.previous [ bytes "create", bytes "constraint", bytes "event" ]) 11
-      (cond (same_word s.previous (bytes "create") && same_word token (bytes "type")) 13
-      (cond (same_word s.previous (bytes "create") && same_word token (bytes "rule")) 15
+      (cond (same_word token (bytes "type") && same_word s.previous (bytes "create")) 13
+      (cond (same_word token (bytes "rule") && same_word s.previous (bytes "create")) 15
       (cond (s.insert && f.after_set && same_word token (bytes "on")) 16
       (cond (start && not s.routine_body && same_word token (bytes "declare")) 17
-      (cond (same_word s.previous (bytes "create") && same_word token (bytes "schema")) 19
-      (cond (any_word s.previous [ bytes "create", bytes "alter" ] && same_word token (bytes "role")) 20
-      (cond (same_word s.previous (bytes "alter") && same_word token (bytes "sequence")) 21 fallback))))))))))
+      (cond (same_word token (bytes "schema") && same_word s.previous (bytes "create")) 19
+      (cond (same_word token (bytes "role") && any_word s.previous [ bytes "create", bytes "alter" ]) 20
+      (cond (same_word token (bytes "sequence") && same_word s.previous (bytes "alter")) 21
+      (cond (same_word token (bytes "policy") && any_word s.previous [ bytes "create", bytes "alter" ]) 22 fallback)))))))))))
       fallback
 
 abbrev pub update_statement_style : State → Flags → ℕ → List ℕ → ℕ
@@ -300,7 +304,7 @@ update_statement_style s f kind token =
           any_word s.previous [ bytes "create", bytes "temp", bytes "temporary", bytes "unlogged" ]) 6
       (cond (eqb kind 1 && same_word s.previous (bytes "create") &&
           any_word token [ bytes "aggregate", bytes "operator", bytes "tablespace" ]) 7
-      (cond (eqb kind 1 && same_word s.previous (bytes "alter") && same_word token (bytes "table")) 1
+      (cond (eqb kind 1 && same_word s.previous (bytes "alter") && any_word token [ bytes "table", bytes "type", bytes "domain" ]) 1
       (cond (eqb kind 1 && any_word s.previous [ bytes "create", bytes "unique" ] && same_word token (bytes "index")) 3
       (cond (eqb kind 1 && any_word s.previous [ bytes "create", bytes "replace" ]
           && any_word token [ bytes "function", bytes "procedure" ]) 4
@@ -334,7 +338,7 @@ tight_spacing s f token =
         not (any_word previous [ bytes "as", bytes "in", bytes "values", bytes "check", bytes "exists",
           bytes "from", bytes "where", bytes "on", bytes "not", bytes "conflict", bytes "join", bytes "over", bytes "when", bytes "key", bytes "with", bytes "inherits", bytes "to", bytes "range", bytes "list", bytes "hash",
           bytes "lateral", bytes "return", bytes "and", bytes "or", bytes "array", bytes "copy", bytes "using", bytes "unique",
-          bytes "include", bytes "only", bytes "materialized" ]))
+          bytes "include", bytes "only", bytes "materialized", bytes "enum" ]))
 
 abbrev pub spacing : ℕ → ℕ → ℕ → State → Flags → ℕ → List ℕ → List ℕ × ℕ
 spacing cap spaces width s f kind token =
@@ -394,29 +398,34 @@ keywords = [
     bytes "add", bytes "rename", bytes "enable", bytes "disable", bytes "validate", bytes "attach", bytes "detach", bytes "immutable", bytes "stable", bytes "volatile", bytes "strict", bytes "security", bytes "parallel", bytes "cost", bytes "rows", bytes "support", bytes "concurrently", bytes "include",
     bytes "trigger", bytes "before", bytes "after", bytes "instead", bytes "execute", bytes "each", bytes "merge",
     bytes "matched", bytes "target", bytes "source", bytes "rule", bytes "also", bytes "type", bytes "nothing",
-    bytes "declare", bytes "cursor", bytes "hold", bytes "schema", bytes "role", bytes "sequence", bytes "connection", bytes "logged"
+    bytes "declare", bytes "cursor", bytes "hold", bytes "schema", bytes "role", bytes "sequence", bytes "connection", bytes "logged",
+    bytes "policy", bytes "enum", bytes "domain", bytes "generated", bytes "identity"
 ]
 
 abbrev pub ddl_layout_group : ℕ → Bool → State → List ℕ → Bool → Bool
-ddl_layout_group cap remove s after_next as_group =
+ddl_layout_group cap remove s after_next type_list =
     let options_group = cond (eqb s.statement_style 7)
       (bytes_equal (first_token cap remove (length after_next) after_next).1 (bytes "=")) false in
     let storage_group = not s.partition_bounds &&
       (eqb s.statement_style 3 || eqb s.statement_style 6 || eqb s.statement_style 7) &&
       same_word s.previous (bytes "with") in
-    cond (empty s.groups) (options_group || storage_group || (eqb s.statement_style 13 && as_group)) false
+    cond (empty s.groups) (options_group || storage_group || (eqb s.statement_style 13 && type_list)) false
 
 abbrev pub enter_group : ℕ → Bool → State → Flags → List ℕ → List ℕ → State
 enter_group cap remove s f token rest =
     let next = first_token cap true (length rest) rest in
     let as_group = same_word s.previous (bytes "as") in
-    let ddl_group = ddl_layout_group cap remove s next.2 as_group in
+    let type_list = as_group || same_word s.previous (bytes "enum") in
+    let ddl_group = ddl_layout_group cap remove s next.2 type_list in
     let with_query = eqb next.0 1 && same_word next.1 (bytes "with") in
     let values_query = eqb next.0 1 && same_word next.1 (bytes "values") in
     let query = eqb next.0 1 && (same_word next.1 (bytes "select") ||
-      (as_group && any_word next.1 [ bytes "insert", bytes "update", bytes "delete" ])) in
+      ((as_group || same_word s.previous (bytes "copy")) && any_word next.1 [ bytes "insert", bytes "update", bytes "delete" ])) in
     let block = s.table || ddl_group || with_query || values_query || query in
     let separate_close = s.table || ddl_group || (block && as_group) in
+    let policy_argument = eqb s.statement_style 22 && empty s.groups &&
+      any_word s.previous [ bytes "using", bytes "check" ] in
+    let depth = cond block (add_sat cap s.depth (cond (s.clause && not f.from_subquery) 2 1)) s.depth in
     let predicate_group = not block && ltb 0 s.join_indent &&
       any_word s.previous [ bytes "on", bytes "and", bytes "or", bytes "not" ] in
     cond f.open_group (cond (bytes_equal token (bytes "[")) (record s {
@@ -431,7 +440,7 @@ enter_group cap remove s f token rest =
         update = not block && s.update;
         delete = not block && s.delete;
         join_indent = cond predicate_group (add_sat cap s.join_indent 1) 0;
-        depth = cond block (add_sat cap s.depth (cond (s.clause && not f.from_subquery) 2 1)) s.depth;
+        depth = cond policy_argument (add_sat cap depth 1) depth;
         clause = not block && s.clause;
         list = cond block (s.table || ddl_group || values_query) s.list;
         table = false; insert_target = false;
